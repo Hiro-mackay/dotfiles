@@ -64,9 +64,46 @@ def branch_base(target):
     return default
 
 
+def checkout_of(branch):
+    """The worktree where branch is checked out, or None"""
+    path = None
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
+def diff(base, target, *options):
+    """git diff base...target, plus uncommitted (not untracked) changes when target is checked out
+    in a worktree. Returns (output, whether uncommitted changes are included)"""
+    checkout = checkout_of(target)
+    if checkout:
+        return git("-C", checkout, "diff", "--no-renames", *options, "--merge-base", "--end-of-options", base), True
+    return git("diff", "--no-renames", *options, "--end-of-options", f"{base}...{target}"), False
+
+
+def heads(base, target):
+    """The commits base and target point at; a change means a commit, rebase or reset"""
+    return git("rev-parse", "--end-of-options", base, target)
+
+
+def split_blocks(rows, text):
+    """The diff text cut per file, in the order of rows"""
+    blocks, path = {}, None
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            path = line.split(" b/", 1)[-1]
+            blocks[path] = []
+        if path is not None:
+            blocks[path].append(line)
+    return ["\n".join(blocks.get(r[2], [])) + "\n" for r in rows]
+
+
 def numstat(base, target):
     rows = []
-    for line in git("diff", "--no-renames", "--numstat", "--end-of-options", f"{base}...{target}").splitlines():
+    for line in diff(base, target, "--numstat")[0].splitlines():
         a, d, path = line.split("\t", 2)
         rows.append((int(a) if a.isdigit() else 0, int(d) if d.isdigit() else 0, path))
     return sorted(rows, key=lambda r: r[2].startswith(GENERATED))

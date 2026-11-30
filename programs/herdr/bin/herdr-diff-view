@@ -16,6 +16,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -24,13 +25,16 @@ from herdr_diff_ansi import (  # noqa: E402
     read_escape, width,
 )
 from herdr_diff_data import (  # noqa: E402
-    GENERATED, Picker, branch_base, copy_to_clipboard, delta_line_numbers, git, numstat,
-    raw_line_numbers, read_request, refs, summary,
+    GENERATED, Picker, branch_base, copy_to_clipboard, delta_line_numbers, diff, git, heads, numstat,
+    raw_line_numbers, read_request, refs, split_blocks, summary,
 )
 
 
 
-BASE, COMPARE, FILES, DIFF = 0, 1, 2, 3
+BASE, COMPARE, FILES, DIFF, REFRESH = 0, 1, 2, 3, 4
+TAB_ORDER = [BASE, COMPARE, REFRESH, FILES, DIFF]
+# How often to check whether base or compare moved to another commit
+POLL_SECONDS = 3
 
 
 class App:
@@ -54,14 +58,10 @@ class App:
         """Split the diff per file, in the order of the file list"""
         ok = self.base.value and self.target.value
         self.rows = numstat(self.base.value, self.target.value) if ok else []
-        blocks, path = {}, None
-        for line in (git("diff", "--no-renames", "--end-of-options", f"{self.base.value}...{self.target.value}") if self.rows else "").splitlines():
-            if line.startswith("diff --git "):
-                path = line.split(" b/", 1)[-1]
-                blocks[path] = []
-            if path is not None:
-                blocks[path].append(line)
-        self.blocks = ["\n".join(blocks.get(r[2], [])) + "\n" for r in self.rows]
+        self.text, self.live = diff(self.base.value, self.target.value) if self.rows else ("", False)
+        self.heads = heads(self.base.value, self.target.value) if ok else ""
+        self.blocks = split_blocks(self.rows, self.text)
+        self.loads, self.restore = getattr(self, "loads", 0) + 1, None
         self.file_cursor = self.scroll = 0
         self.rendered, self.rendered_width, self.offsets, self.lines = [], None, [], []
         self.sel, self.dragging, self.status = None, False, ""
@@ -99,6 +99,30 @@ class App:
                 self.lines += delta_line_numbers(index, rows)
             self.rendered.append([])
             self.lines.append((index, None, None))
+        index = next((i for i, r in enumerate(self.rows) if self.restore and r[2] == self.restore[0]), None)
+        if index is not None:
+            end = self.offsets[index + 1] - 1 if index + 1 < len(self.offsets) else len(self.rendered) - 1
+            self.scroll_to(min(self.offsets[index] + self.restore[1], end))
+        self.restore = None
+
+    def refresh(self, button=False):
+        """Reload when base or compare moved to another commit, staying at the same place in the
+        same file. The 更新 button also reloads for uncommitted edits, which are too costly to watch
+        on a large diff. False when nothing changed"""
+        if not (self.base.value and self.target.value):
+            return False
+        if button:
+            self.status = "更新した（変更なし）"
+            if diff(self.base.value, self.target.value)[0] == self.text:
+                return True
+        elif heads(self.base.value, self.target.value) == self.heads:
+            return False
+        path = self.rows[self.file_cursor][2] if self.rows else None
+        within = self.scroll - self.offsets[self.file_cursor] if self.offsets else 0
+        self.load()
+        self.restore = (path, within)
+        self.status = "更新した" if button else ""
+        return True
 
     def select_rows(self, start, end):
         """Select rows start..end and copy "path:line"; rows of other files than the first are left out"""
@@ -188,17 +212,23 @@ class App:
         if ch == "\x1b" or (ch == "q" and self.focus in (FILES, DIFF)):
             return False
         left, right, up, down = curses.KEY_LEFT, curses.KEY_RIGHT, curses.KEY_UP, curses.KEY_DOWN
-        if ch == "\t":
-            self.focus = (self.focus + 1) % 4
-        elif ch == curses.KEY_BTAB:
-            self.focus = (self.focus - 1) % 4
+        if ch in ("\t", curses.KEY_BTAB):
+            step = 1 if ch == "\t" else -1
+            self.focus = TAB_ORDER[(TAB_ORDER.index(self.focus) + step) % len(TAB_ORDER)]
+        elif self.focus == REFRESH:
+            if ch in (10, curses.KEY_ENTER, " "):
+                self.refresh(button=True)
+            elif ch == left:
+                self.focus = COMPARE
+            elif ch == down:
+                self.focus = DIFF
         elif self.focus in (BASE, COMPARE):
             if ch in (10, curses.KEY_ENTER, " "):
                 self.open_dropdown(self.focus)
             elif ch == left:
                 self.focus = BASE
             elif ch == right:
-                self.focus = COMPARE
+                self.focus = COMPARE if self.focus == BASE else REFRESH
             elif ch == down:
                 self.focus = FILES if self.focus == BASE else DIFF
         elif self.focus == FILES:
@@ -279,6 +309,10 @@ class App:
         if pane in (BASE, COMPARE):
             self.open_dropdown(pane)
             return
+        if pane == REFRESH:
+            self.focus = REFRESH
+            self.refresh(button=True)
+            return
         self.focus = pane
         if pane == DIFF:
             row = self.row_at(my)
@@ -305,7 +339,7 @@ def draw(win, app):
     dx, dw = list_w, W - list_w
     app.render(dw - 2, app.palette)
 
-    frame = (H, W, app.base.value, app.target.value, app.focus, app.file_cursor, len(app.rows),
+    frame = (H, W, app.base.value, app.target.value, app.focus, app.file_cursor, app.loads,
              app.dropdown is not None, app.status)
     if app.dropdown or frame != getattr(app, "last_frame", None):
         app.last_frame = frame
@@ -349,10 +383,17 @@ def draw_frame(win, app, H, W, body_y, body_h, rows, list_w, dx, dw):
     app.rects = {BASE: (0, x, 1, bw)}
     win.addstr(0, x + bw + 1, "←", curses.color_pair(6))
     cx = x + bw + 3
-    cw = button(win, 0, cx, W - cx - 1, "compare", app.target.value, app.focus == COMPARE and not app.dropdown)
+    label = " 更新 "
+    rw = width(label) + 2
+    cw = button(win, 0, cx, W - cx - rw - 2, "compare", app.target.value, app.focus == COMPARE and not app.dropdown)
     app.rects[COMPARE] = (0, cx, 1, cw)
+    rx = cx + cw + 1
+    win.addstr(0, rx, "[", curses.color_pair(6))
+    win.addstr(0, rx + 1, label, curses.A_REVERSE | curses.A_BOLD if app.focus == REFRESH else curses.A_BOLD)
+    win.addstr(0, rx + rw - 1, "]", curses.color_pair(6))
+    app.rects[REFRESH] = (0, rx, 1, rw)
 
-    info = f" {summary(app.rows) if app.rows else '差分なし'}"
+    info = f" {summary(app.rows) if app.rows else '差分なし'}" + ("  未コミットの変更を含む（「更新」を押した時点）" if app.live else "")
     win.addstr(1, 0, clip(info, W - 1), curses.color_pair(6))
 
     app.rects[FILES] = (body_y, 0, body_h, list_w)
@@ -401,7 +442,7 @@ def main(win):
     curses.mouseinterval(0)
     app = App(ARGS.base, ARGS.compare)
     app.palette = Palette()
-    redraw = True
+    redraw, polled = True, time.monotonic()
     while True:
         if redraw:
             try:
@@ -416,6 +457,9 @@ def main(win):
         finally:
             win.timeout(-1)
         redraw = ch is not None
+        if time.monotonic() - polled >= POLL_SECONDS and not app.dropdown and not app.dragging:
+            polled = time.monotonic()
+            redraw = app.refresh() or redraw
         if RELOAD["pending"]:
             RELOAD["pending"], redraw = False, True
             req = read_request()

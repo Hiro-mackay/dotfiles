@@ -5,9 +5,11 @@
 #
 # A viewer already running in the same tab gets the new base and compare in place, keeping its
 # position and width; of two or more, the widest stays and the rest close. Otherwise the
-# conversation pane is split to the right. The conversation pane is the active one when run from
-# a herdr key, else the pane of Claude session --session (the session token herdr-claude-sync
-# puts on its tabs), else the focused pane. Prints the viewer's pane ID.
+# conversation pane is split to the right. The conversation pane is the pane of Claude session
+# --session (the session token herdr-claude-sync puts on its tabs; a full session ID matches too),
+# else the active one when run from a herdr key, else the focused pane. --session goes first
+# because a Claude started inside herdr inherits HERDR_ACTIVE_PANE_ID from whatever launched it,
+# which can be a pane in another workspace. Prints the viewer's pane ID.
 set -uo pipefail
 here=$(dirname "$(realpath "$0")")
 # Shared with herdr-diff-view, which reads <pid>.json from here.
@@ -28,16 +30,18 @@ done
 fail() { echo "$(date '+%F %T') $*" | tee -a "$log" >&2; exit 1; }
 
 panes=$(herdr pane list 2>&1) || fail "herdr pane list に失敗: $panes"
-if [[ -n ${HERDR_ACTIVE_PANE_ID:-} ]]; then
-  src=$HERDR_ACTIVE_PANE_ID
-elif [[ -n $session ]]; then
-  src=$(jq -r --arg s "$session" 'first(.result.panes[] | select((.tokens.session // "") | startswith($s))) | .pane_id // empty' <<<"$panes")
+key_cwd=""
+if [[ -n $session ]]; then
+  src=$(jq -r --arg s "$session" 'first(.result.panes[] | (.tokens.session // "") as $t
+    | select($t != "" and (($t | startswith($s)) or ($s | startswith($t))))) | .pane_id // empty' <<<"$panes")
   [[ -n $src ]] || fail "セッション $session のペインが見つかりません"
+elif [[ -n ${HERDR_ACTIVE_PANE_ID:-} ]]; then
+  src=$HERDR_ACTIVE_PANE_ID key_cwd=${HERDR_ACTIVE_PANE_CWD:-}
 else
   src=$(jq -r 'first(.result.panes[] | select(.focused)) | .pane_id // empty' <<<"$panes")
 fi
 [[ -n $src ]] || fail "開く場所のペインが決まりません"
-cwd=${cwd:-${HERDR_ACTIVE_PANE_CWD:-$(jq -r --arg p "$src" '.result.panes[] | select(.pane_id == $p) | .cwd' <<<"$panes")}}
+cwd=${cwd:-${key_cwd:-$(jq -r --arg p "$src" '.result.panes[] | select(.pane_id == $p) | .cwd' <<<"$panes")}}
 
 viewer_pid() {
   herdr pane process-info --pane "$1" 2>/dev/null |

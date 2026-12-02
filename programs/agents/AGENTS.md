@@ -24,8 +24,8 @@
 - Comment only what the code can't say (an external spec, a workaround for someone else's bug, a non-obvious constraint), even where the surrounding code comments more, because restated code goes stale. Add no marker comments such as `ponytail:` or `TRADEOFF:`
 
 ## Git and Reviews
-- Never commit, push, open a PR, deploy, publish, or message others unless I ask in this session
+- Commit locally on a working branch without asking. Never push, open a PR (Draft included), deploy, publish, or message others unless I ask in this session
 - Never skip hooks (`--no-verify`) or take another destructive or irreversible action without explicit authorization
-- Before an authorized commit, review the diff and write an atomic Conventional Commit in imperative mood
+- Before a commit, review the diff and write an atomic Conventional Commit in imperative mood
 - Run reviewer and rescue agents (`codex:codex-rescue`, `/code-review`) only when I ask: their descriptions invite proactive use, but verification belongs in the main task
 - After two failed fixes, discard the hypotheses and return to raw evidence. After a third, or when the fix needs an architectural change, stop and report the hypotheses, the evidence, and the options

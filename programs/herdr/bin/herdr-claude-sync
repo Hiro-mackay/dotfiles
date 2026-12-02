@@ -22,12 +22,15 @@ reset_tries=0
 # busy, waiting or finished, for a running session $1 in state $2. claude agents can
 # leave a session that ended its turn at working, so for working also read the job's
 # state.json. It is Claude Code's internal file: without it, working counts as busy.
-# Whatever the state, a session with background tasks or a queued prompt is busy, and
-# so is one whose state.json shows it active: $2 comes from the start of the pass,
-# which a slow pass can leave behind.
+# A session whose state.json shows it active is busy: $2 comes from the start of the
+# pass, which a slow pass can leave behind. Background tasks or a queued prompt make
+# only a working session busy: blocked and done sessions have ended their turn, and
+# their state.json can keep counts that are no longer true (a monitor that expired
+# while the session waited on a question, a queued prompt already taken).
 class() {
-  if jq -e '.tempo == "active" or .inFlight.tasks > 0 or .inFlight.queued > 0' \
-    "$jobs/$1/state.json" >/dev/null 2>&1; then
+  if jq -e '.tempo == "active"' "$jobs/$1/state.json" >/dev/null 2>&1 ||
+    { [[ $2 == working ]] &&
+      jq -e '.inFlight.tasks > 0 or .inFlight.queued > 0' "$jobs/$1/state.json" >/dev/null 2>&1; }; then
     echo busy
     return
   fi

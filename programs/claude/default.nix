@@ -59,7 +59,12 @@ in
     package = lib.mkDefault claude;
 
     # Shared rules (agents/AGENTS.md) plus the Claude-only section.
-    context = builtins.readFile ../agents/AGENTS.md + "\n" + builtins.readFile ./CLAUDE.md;
+    # The import follows configDir, which a machine may move away from ~/.claude.
+    context =
+      builtins.readFile ../agents/AGENTS.md
+      + "\n"
+      + builtins.readFile ./CLAUDE.md
+      + "\n@${config.programs.claude-code.configDir}/pstack-models.md\n";
 
     # One directory link per skill (an attrset, not a path) so tool-owned entries such
     # as skills/synced keep living next to them. critique is for Codex only.

@@ -24,6 +24,12 @@ let
     export PATH="${pkgs.git}/bin:$PATH"
     exec ${pkgs.python3}/bin/python3 ${./vault-capture.py} "$@"
   '';
+  # pstack routes to poteto-mode only from its SessionStart hook, which later prompts in
+  # a long session lose. Skipped in print-mode runs, as i-have-adhd is below.
+  potetoReminder = pkgs.writeShellScript "poteto-reminder" ''
+    case "$CLAUDE_CODE_ENTRYPOINT" in sdk-*) exit 0 ;; esac
+    echo '実装、レビュー、洗い出し、原因の分からないバグなら、まず `pstack:poteto-mode` を呼ぶ。'
+  '';
   hook = arg: [
     {
       hooks = [
@@ -151,7 +157,19 @@ in
         type = "command";
         command = "${./statusline.sh}";
       };
-      hooks = lib.mkIf config.dotfiles.vault.enable {
+      hooks = {
+        UserPromptSubmit = [
+          {
+            hooks = [
+              {
+                type = "command";
+                command = "${potetoReminder}";
+              }
+            ];
+          }
+        ];
+      }
+      // lib.optionalAttrs config.dotfiles.vault.enable {
         SessionEnd = hook "end";
         SessionStart = hook "start";
       };

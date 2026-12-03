@@ -59,7 +59,12 @@ in
     package = lib.mkDefault claude;
 
     # Shared rules (agents/AGENTS.md) plus the Claude-only section.
-    context = builtins.readFile ../agents/AGENTS.md + "\n" + builtins.readFile ./CLAUDE.md;
+    # The import follows configDir, which a machine may move away from ~/.claude.
+    context =
+      builtins.readFile ../agents/AGENTS.md
+      + "\n"
+      + builtins.readFile ./CLAUDE.md
+      + "\n@${config.programs.claude-code.configDir}/pstack-models.md\n";
 
     # One directory link per skill (an attrset, not a path) so tool-owned entries such
     # as skills/synced keep living next to them. critique is for Codex only.
@@ -69,21 +74,6 @@ in
 
     # Marketplace plugins pinned through flake inputs, loaded as personal plugins.
     plugins = {
-      # home-manager's mkPluginEntry symlinks each top-level source entry into the
-      # plugin store path individually, so hooks/ stays a symlink to the flake
-      # input's own store path. ponytail's manifest points "hooks" at an explicit
-      # file (./hooks/claude-codex-hooks.json); Claude Code resolves that through
-      # the symlink and rejects it as outside the plugin directory. codex
-      # doesn't hit this because it relies on the default hooks/hooks.json location
-      # instead of naming a path. Copy the source and rename the hooks file to the
-      # default so ponytail resolves the same way.
-      ponytail = pkgs.runCommand "ponytail-plugin" { nativeBuildInputs = [ pkgs.jq ]; } ''
-        cp -r ${inputs.ponytail} $out
-        chmod -R u+w $out
-        mv $out/hooks/claude-codex-hooks.json $out/hooks/hooks.json
-        jq 'del(.hooks)' ${inputs.ponytail}/.claude-plugin/plugin.json > $out/.claude-plugin/plugin.json
-      '';
-      codex = "${inputs.codex-plugin-cc}/plugins/codex";
       # pstack tells the agent to open PRs, file issues and message others without asking,
       # against AGENTS.md. --replace-fail stops the build when upstream rewords a line,
       # so an update cannot bring the old wording back unnoticed.

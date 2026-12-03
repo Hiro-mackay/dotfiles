@@ -20,14 +20,11 @@
     # Not following nixpkgs: the numtide binary cache only hits on its own pin.
     llm-agents.url = "github:numtide/llm-agents.nix";
 
-    # Claude Code plugins, pinned here instead of installed from their marketplaces.
+    # Plugins, pinned here instead of installed from their marketplaces.
     # The weekly update leaves these out; update one with `nix flake update <name>`.
+    # ponytail is for Codex only; Claude Code uses pstack.
     ponytail = {
       url = "github:DietrichGebert/ponytail";
-      flake = false;
-    };
-    codex-plugin-cc = {
-      url = "github:openai/codex-plugin-cc";
       flake = false;
     };
     # Output-shaping skill (/i-have-adhd). Claude Code loads the whole plugin with its

@@ -11,16 +11,6 @@
     ]
     [
       "git"
-      "push"
-      "--force"
-    ]
-    [
-      "git"
-      "push"
-      "-f"
-    ]
-    [
-      "git"
       "clean"
     ]
     [

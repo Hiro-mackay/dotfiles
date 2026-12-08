@@ -11,7 +11,9 @@ HOOKS="{\"hooks\":{\"UserPromptSubmit\":[$TOUCH],\"PostToolUse\":[$TOUCH],\"Stop
 touch "$STAMP"
 if [ -n "$TMUX_PANE" ]; then
   pane=$TMUX_PANE
-  (
+  # Double fork: a child of this shell becomes proot's child after the exec,
+  # and proot does not exit while it has any child, so the pane would never close.
+  ( (
     while "$BIN/tmux" has-session -t "$pane" 2>/dev/null; do
       sleep 60
       if [ $(( $(date +%s) - $(stat -c %Y "$STAMP") )) -ge "$IDLE_SEC" ]; then
@@ -19,7 +21,7 @@ if [ -n "$TMUX_PANE" ]; then
         exit
       fi
     done
-  ) >/dev/null 2>&1 &
+  ) >/dev/null 2>&1 & )
 fi
 
 exec proot-distro login debian \

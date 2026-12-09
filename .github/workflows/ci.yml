@@ -31,7 +31,16 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
       - uses: DeterminateSystems/determinate-nix-action@4d65ea9cab522b6d9f29a170aed23ededc1b27af # v3
-      - run: nix flake check --all-systems --no-build --impure
+      # A warning from the configuration's code still lets evaluation pass, but it names a
+      # combination that may break (home-manager and nixpkgs from different releases, a
+      # renamed option), so it fails the check like an error.
+      - run: |
+          set -o pipefail
+          nix flake check --all-systems --no-build --impure 2>&1 | tee "$RUNNER_TEMP/check.log"
+          if grep -E '^(trace: warning|evaluation warning):' "$RUNNER_TEMP/check.log"; then
+            echo "::error::Evaluating the configuration printed a warning (above)"
+            exit 1
+          fi
       - run: nix fmt -- --ci
 
   darwin:

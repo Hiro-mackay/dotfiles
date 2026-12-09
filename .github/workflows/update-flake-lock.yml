@@ -4,7 +4,8 @@ name: update-flake-lock
 # can reach main, which leaves time for a compromised upstream release to be found;
 # deleting the branch drops the update. A week-old pending update is re-applied on
 # today's main, run through the full CI and merged into main through a pull request (the
-# main ruleset takes changes no other way). Then the next update starts.
+# main ruleset takes changes no other way). Then the next update starts, also when the
+# pending one failed CI.
 on:
   workflow_dispatch:
   schedule:
@@ -98,11 +99,15 @@ jobs:
             --match-head-commit "$(jq -r .sha <<<"$commit")"
 
   next:
-    needs: [prepare, promote]
-    # A candidate that failed CI keeps its pending branch, so next week retries it.
+    needs: [prepare, ci, promote]
+    # A candidate that failed CI is dropped and the update starts over from today's
+    # upstream, where what failed has had a week to be fixed (home-manager catching up
+    # with a nixpkgs release, say); the new update waits its week like any other. One
+    # that failed only because main moved keeps its pending branch for next week.
     if: >-
       always() && needs.prepare.result == 'success' && needs.prepare.outputs.waiting != 'true' &&
-      (needs.prepare.outputs.candidate == '' || needs.promote.result == 'success')
+      (needs.prepare.outputs.candidate == '' || needs.promote.result == 'success' ||
+      needs.ci.result == 'failure')
     runs-on: ubuntu-latest
     permissions:
       contents: write

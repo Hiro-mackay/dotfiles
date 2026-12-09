@@ -3,8 +3,9 @@
 # runs no matter where the session was started, and keep each tab's label at the
 # session's name, which Claude picks after the first exchange or /rename changes.
 # The label starts with a mark for what the session is doing: 🚀 working, ⚡ waiting on
-# you (claude agents' blocked), 💥 failed, none when done. The same mark, and what a
-# waiting session needs, go on its pane as the $mark and $need tokens for the sidebar.
+# you (claude agents' blocked), 💥 failed, none when done. The marked name, and what a
+# waiting session needs, go on its pane as the $head and $need tokens for the sidebar,
+# each whole: herdr puts " · " between the tokens of a row.
 # It is also the one place that puts sessions to sleep (claude stop, which keeps the
 # conversation for claude attach <id>):
 # - a finished session whose tab has been out of view for HERDR_CLAUDE_SLEEP_AFTER
@@ -20,8 +21,7 @@ sleep_after=${HERDR_CLAUDE_SLEEP_AFTER:-3600}
 jobs=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs
 reset_file=${XDG_STATE_HOME:-$HOME/.local/state}/herdr/daily-reset
 declare -A seen # session id -> when its tab was last in view, or first seen running
-declare -A reported # pane -> the mark and need last reported on it
-blank=⠀⠀ # Braille blanks, as wide as a mark: herdr drops a token of plain spaces.
+declare -A reported # pane -> the head and need last reported on it
 reset_tries=0
 
 # busy, waiting or finished, for a running session $1 in state $2. claude agents can
@@ -88,7 +88,9 @@ while sleep 5; do
   reset=0
   reset_due "$now" && reset=1
   failed=0
-  declare -A live=() marks=() pane_of=()
+  declare -A live=() marks=() pane_of=() name_of=()
+  while read -r sid name; do name_of[$sid]=$name; done < <(
+    jq -r '.[] | select(.id) | "\(.id) \(.name // "")"' <<<"$sessions")
   while read -r sid pane; do pane_of[$sid]=$pane; done < <(
     jq -r '.result.panes[] | select(.tokens.session?) | "\(.tokens.session) \(.pane_id)"' <<<"$panes")
   while read -r id pid st; do
@@ -102,15 +104,17 @@ while sleep 5; do
     marks[$id]=$m
     need=
     [[ $c != waiting ]] || need=$(jq -r '.needs // empty' "$jobs/$id/state.json" 2>/dev/null)
+    # A session gets its name after the first exchange; until then its id stands in.
+    head=${m:+$m }${name_of[$id]:-${id:0:8}}
     pane=${pane_of[$id]:-}
-    if [[ -n $pane && ${reported[$pane]:-} != "$m|$need" ]]; then
+    if [[ -n $pane && ${reported[$pane]:-} != "$head|$need" ]]; then
       if [[ -n $need ]]; then
-        need_arg=(--token "need=· ${need:0:40}")
+        need_arg=(--token "need=${need:0:40}")
       else
         need_arg=(--clear-token need)
       fi
-      herdr pane report-metadata "$pane" --source herdr-claude-mark --token "mark=${m:-$blank}" "${need_arg[@]}" >/dev/null &&
-        reported[$pane]="$m|$need"
+      herdr pane report-metadata "$pane" --source herdr-claude-mark --token "head=$head" "${need_arg[@]}" >/dev/null &&
+        reported[$pane]="$head|$need"
     fi
     if ((reset)) && [[ $c != busy ]]; then
       why='daily reset'
@@ -130,7 +134,7 @@ while sleep 5; do
   for id in "${!seen[@]}"; do [[ -n ${live[$id]:-} ]] || unset 'seen[$id]'; done
   marks_json=$(for id in "${!marks[@]}"; do printf '%s\t%s\n' "$id" "${marks[$id]}"; done |
     jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries')
-  unset live marks pane_of
+  unset live marks pane_of name_of
   # A failed stop retries the whole reset, which would also stop sessions started since;
   # after 12 passes (a minute) it is recorded as done anyway.
   if ((reset)); then

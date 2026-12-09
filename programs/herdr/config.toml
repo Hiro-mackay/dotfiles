@@ -105,10 +105,11 @@ enabled = false
 [ui.sidebar.agents]
 rows = [["state_icon", "terminal_title_stripped"], ["$dir"]]
 
-# Claude's own state instead of herdr's dot: herdr-claude-sync puts the mark (🚀 working,
-# ⚡ waiting on you, 💥 failed, blank when done) and what a waiting session needs on its pane.
+# Claude's own state instead of herdr's dot: herdr-claude-sync puts the session's name
+# behind its mark (🚀 working, ⚡ waiting on you, 💥 failed, none when done) and what a
+# waiting session needs on its pane.
 [ui.sidebar.agents.rows_by_agent]
-claude = [["$mark", "terminal_title_stripped"], ["$dir", "$need"]]
+claude = [["$head"], ["$dir", "$need"]]
 
 # The gray ramp and muted hues of programs/ghostty/config: panels take the terminal's
 # own background, surfaces step up in lightness, and hue marks only focus and state.

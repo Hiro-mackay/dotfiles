@@ -2,6 +2,9 @@
 # Give every running background Claude session a tab, so the sidebar lists what Claude
 # runs no matter where the session was started, and keep each tab's label at the
 # session's name, which Claude picks after the first exchange or /rename changes.
+# The label starts with a mark for what the session is doing: 🚀 working, ⚡ waiting on
+# you (claude agents' blocked), 💥 failed, none when done. The same mark, and what a
+# waiting session needs, go on its pane as the $mark and $need tokens for the sidebar.
 # It is also the one place that puts sessions to sleep (claude stop, which keeps the
 # conversation for claude attach <id>):
 # - a finished session whose tab has been out of view for HERDR_CLAUDE_SLEEP_AFTER
@@ -17,6 +20,8 @@ sleep_after=${HERDR_CLAUDE_SLEEP_AFTER:-3600}
 jobs=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs
 reset_file=${XDG_STATE_HOME:-$HOME/.local/state}/herdr/daily-reset
 declare -A seen # session id -> when its tab was last in view, or first seen running
+declare -A reported # pane -> the mark and need last reported on it
+blank=⠀⠀ # Braille blanks, as wide as a mark: herdr drops a token of plain spaces.
 reset_tries=0
 
 # busy, waiting or finished, for a running session $1 in state $2. claude agents can
@@ -83,13 +88,30 @@ while sleep 5; do
   reset=0
   reset_due "$now" && reset=1
   failed=0
-  declare -A live=()
+  declare -A live=() marks=() pane_of=()
+  while read -r sid pane; do pane_of[$sid]=$pane; done < <(
+    jq -r '.result.panes[] | select(.tokens.session?) | "\(.tokens.session) \(.pane_id)"' <<<"$panes")
   while read -r id pid st; do
     kill -0 "$pid" 2>/dev/null || continue
     live[$id]=1
     grep -qx "$id" <<<"$shown" || timeout 30 "$here/herdr-claude-open" "$id" --no-focus >/dev/null </dev/null
     [[ $id != "$viewed" && -n ${seen[$id]:-} ]] || seen[$id]=$now
     c=$(class "$id" "$st")
+    case $c in busy) m=🚀 ;; waiting) m=⚡ ;; *) m= ;; esac
+    [[ $st != failed ]] || m=💥
+    marks[$id]=$m
+    need=
+    [[ $c != waiting ]] || need=$(jq -r '.needs // empty' "$jobs/$id/state.json" 2>/dev/null)
+    pane=${pane_of[$id]:-}
+    if [[ -n $pane && ${reported[$pane]:-} != "$m|$need" ]]; then
+      if [[ -n $need ]]; then
+        need_arg=(--token "need=· ${need:0:40}")
+      else
+        need_arg=(--clear-token need)
+      fi
+      herdr pane report-metadata "$pane" --source herdr-claude-mark --token "mark=${m:-$blank}" "${need_arg[@]}" >/dev/null &&
+        reported[$pane]="$m|$need"
+    fi
     if ((reset)) && [[ $c != busy ]]; then
       why='daily reset'
     elif [[ $c == finished ]] && ((now - seen[$id] >= sleep_after)); then
@@ -106,7 +128,9 @@ while sleep 5; do
   done < <(jq -r '.[] | select(.kind == "background" and .pid) | "\(.id) \(.pid) \(.state // "")"' <<<"$sessions")
   # A session woken later starts its time out of view afresh.
   for id in "${!seen[@]}"; do [[ -n ${live[$id]:-} ]] || unset 'seen[$id]'; done
-  unset live
+  marks_json=$(for id in "${!marks[@]}"; do printf '%s\t%s\n' "$id" "${marks[$id]}"; done |
+    jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries')
+  unset live marks pane_of
   # A failed stop retries the whole reset, which would also stop sessions started since;
   # after 12 passes (a minute) it is recorded as done anyway.
   if ((reset)); then
@@ -116,13 +140,15 @@ while sleep 5; do
       reset_tries=0
     fi
   fi
-  # Cut to 24 characters, as herdr-claude-open labels a new tab.
-  jq -r --argjson panes "$panes" --argjson tabs "$tabs" '
+  # Cut to 24 characters, as herdr-claude-open labels a new tab, behind the mark.
+  jq -r --argjson panes "$panes" --argjson tabs "$tabs" --argjson mark "$marks_json" '
     (map(select(.id) | {key: .id, value: .name}) | from_entries) as $name
     | ($tabs.result.tabs | map({key: .tab_id, value: .label}) | from_entries) as $label
     | $panes.result.panes[] | select(.tokens.session?)
-    | ($name[.tokens.session] // empty | .[0:24]) as $want
-    | select($want != "" and $want != $label[.tab_id])
+    | ($name[.tokens.session] // empty | .[0:24]) as $bare
+    | select($bare != "")
+    | (($mark[.tokens.session] // "") as $m | if $m == "" then $bare else "\($m) \($bare)" end) as $want
+    | select($want != $label[.tab_id])
     | "\(.tab_id)\t\($want)"' <<<"$sessions" |
     while IFS=$'\t' read -r tab name; do
       herdr tab rename "$tab" "$name" >/dev/null

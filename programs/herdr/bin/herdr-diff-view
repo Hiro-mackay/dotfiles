@@ -22,11 +22,11 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from herdr_diff_ansi import (  # noqa: E402
     DELTA, Palette, box, button, clip, diff_attr, draw_dropdown, highlight_gutter, parse_ansi,
-    read_escape, width,
+    read_escape, read_mouse, scroll_code, width,
 )
 from herdr_diff_data import (  # noqa: E402
-    GENERATED, Picker, branch_base, copy_to_clipboard, delta_line_numbers, diff, git, heads, numstat,
-    raw_line_numbers, read_request, refs, split_blocks, summary,
+    GENERATED, Picker, branch_base, copy_to_clipboard, delta_line_numbers, diff, git, gutter_width,
+    heads, numstat, raw_line_numbers, read_request, refs, split_blocks, summary,
 )
 
 
@@ -35,6 +35,8 @@ BASE, COMPARE, FILES, DIFF, REFRESH = 0, 1, 2, 3, 4
 TAB_ORDER = [BASE, COMPARE, REFRESH, FILES, DIFF]
 # How often to check whether base or compare moved to another commit
 POLL_SECONDS = 3
+# Columns one sideways wheel step moves the code
+HSTEP = 4
 
 
 class App:
@@ -62,13 +64,14 @@ class App:
         self.heads = heads(self.base.value, self.target.value) if ok else ""
         self.blocks = split_blocks(self.rows, self.text)
         self.loads, self.restore = getattr(self, "loads", 0) + 1, None
-        self.file_cursor = self.scroll = 0
-        self.rendered, self.rendered_width, self.offsets, self.lines = [], None, [], []
+        self.file_cursor = self.scroll = self.hscroll = self.max_hscroll = 0
+        self.rendered, self.rendered_width, self.offsets, self.lines, self.fixed = [], None, [], [], []
         self.sel, self.dragging, self.status = None, False, ""
 
     def render(self, w, palette):
         """Join all files into one diff, colored by delta when present. offsets holds each file's
-        first row, lines each row's (file, old line, new line)"""
+        first row, lines each row's (file, old line, new line), fixed each row's characters that
+        stay put while the code scrolls sideways (0 for a row that does not scroll)"""
         if self.rendered_width == w:
             return
         self.rendered_width = w
@@ -78,7 +81,7 @@ class App:
             if use_delta:
                 r = subprocess.run(
                     [DELTA, "--paging=never", f"--width={w}", "--line-numbers", "--true-color=never",
-                     "--hunk-header-decoration-style=none"],
+                     "--hunk-header-decoration-style=none", "--max-line-length=0"],
                     input=block, capture_output=True, text=True,
                 )
                 if r.returncode == 0:
@@ -99,6 +102,10 @@ class App:
                 self.lines += delta_line_numbers(index, rows)
             self.rendered.append([])
             self.lines.append((index, None, None))
+        self.fixed = [gutter_width(segs) for segs in self.rendered]
+        self.max_hscroll = max(0, max((width("".join(t for t, _ in segs))
+                                       for segs, f in zip(self.rendered, self.fixed) if f), default=0) - w)
+        self.hscroll = min(self.hscroll, self.max_hscroll)
         index = next((i for i, r in enumerate(self.rows) if self.restore and r[2] == self.restore[0]), None)
         if index is not None:
             end = self.offsets[index + 1] - 1 if index + 1 < len(self.offsets) else len(self.rendered) - 1
@@ -119,8 +126,9 @@ class App:
             return False
         path = self.rows[self.file_cursor][2] if self.rows else None
         within = self.scroll - self.offsets[self.file_cursor] if self.offsets else 0
+        hscroll = self.hscroll
         self.load()
-        self.restore = (path, within)
+        self.restore, self.hscroll = (path, within), hscroll
         self.status = "更新した" if button else ""
         return True
 
@@ -260,13 +268,13 @@ class App:
                 self.scroll_to(last)
         return True
 
-    def on_mouse(self, my, mx, bstate):
-        """Presses and the wheel act; releases and motion only end or extend a drag"""
-        wheel_up = bstate & curses.BUTTON4_PRESSED
-        wheel_down = bstate & getattr(curses, "BUTTON5_PRESSED", 0x200000)
-        pressed = bstate & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)
-        released = bstate & (curses.BUTTON1_RELEASED | curses.BUTTON1_CLICKED)
-        if self.dragging and bstate & curses.REPORT_MOUSE_POSITION and not released:
+    def on_mouse(self, code, mx, my, released):
+        """One SGR mouse report: code's low two bits are the button, 4 is Shift, 32 motion, and 64
+        the wheel. Presses and the wheel act; releases and motion only end or extend a drag"""
+        if code & 64:
+            self.on_wheel(mx, my, code & 3, code & 4)
+            return
+        if self.dragging and code & 32 and not released:
             row = self.row_at(my)
             if row is not None:
                 self.sel = (self.sel[0], row)
@@ -277,18 +285,43 @@ class App:
             if row is not None:
                 self.select_rows(self.sel[0], row)
             return
-        if not (wheel_up or wheel_down or pressed):
+        if released or code & 32 or code & 3 != 0:
             return
-        step = -3 if wheel_up else 3
+        self.on_press(mx, my, code & 4)
 
+    def on_wheel(self, mx, my, direction, shift):
+        """direction 0 up, 1 down, 2 left, 3 right; Shift turns up and down sideways"""
+        if shift and direction < 2:
+            direction += 2
+        if direction >= 2:
+            if self.pane_at(mx, my) == DIFF and not self.dropdown:
+                step = -HSTEP if direction == 2 else HSTEP
+                self.hscroll = max(0, min(self.hscroll + step, self.max_hscroll))
+            return
+        wheel_up = direction == 0
+        step = -3 if wheel_up else 3
+        if self.dropdown:
+            picker = self.dropdown
+            shown = picker.shown()
+            picker.cursor = max(0, min(picker.cursor + step, max(len(shown) - 1, 0)))
+            return
+        pane = self.pane_at(mx, my)
+        if pane == DIFF:
+            self.scroll_to(self.scroll + step)
+        elif pane == FILES:
+            self.select_file(self.file_cursor + (-1 if wheel_up else 1))
+
+    def pane_at(self, mx, my):
+        return next((i for i, (y, x, h, w) in self.rects.items()
+                     if y <= my < y + h and x <= mx < x + w), None)
+
+    def on_press(self, mx, my, shift):
+        """A left-button press"""
         if self.dropdown:
             y, x, h, w = self.drop_rect
             picker = self.dropdown
             shown = picker.shown()
-            inside = y <= my < y + h and x <= mx < x + w
-            if wheel_up or wheel_down:
-                picker.cursor = max(0, min(picker.cursor + step, max(len(shown) - 1, 0)))
-            elif not inside:
+            if not (y <= my < y + h and x <= mx < x + w):
                 self.dropdown = None
             else:
                 index = picker.top + my - (y + 2)
@@ -296,15 +329,8 @@ class App:
                     self.pick(shown[index])
             return
 
-        pane = next((i for i, (y, x, h, w) in self.rects.items()
-                     if y <= my < y + h and x <= mx < x + w), None)
+        pane = self.pane_at(mx, my)
         if pane is None:
-            return
-        if wheel_up or wheel_down:
-            if pane == DIFF:
-                self.scroll_to(self.scroll + step)
-            elif pane == FILES:
-                self.select_file(self.file_cursor + (-1 if wheel_up else 1))
             return
         if pane in (BASE, COMPARE):
             self.open_dropdown(pane)
@@ -317,11 +343,8 @@ class App:
         if pane == DIFF:
             row = self.row_at(my)
             if row is not None:
-                start = self.sel[0] if self.sel and bstate & curses.BUTTON_SHIFT else row
+                start = self.sel[0] if self.sel and shift else row
                 self.sel, self.dragging = (start, row), True
-                if bstate & curses.BUTTON1_CLICKED:
-                    self.dragging = False
-                    self.select_rows(start, row)
         if pane == FILES:
             y = self.rects[FILES][0]
             index = self.file_top + my - (y + 1)
@@ -347,9 +370,12 @@ def draw(win, app):
 
     lo, hi = sorted(app.sel) if app.sel else (-1, -2)
     for i in range(rows):
-        segs = app.rendered[app.scroll + i] if app.scroll + i < len(app.rendered) else []
-        if lo <= app.scroll + i <= hi:
+        row = app.scroll + i
+        segs = app.rendered[row] if row < len(app.rendered) else []
+        if lo <= row <= hi:
             segs = highlight_gutter(segs, app.palette)
+        if app.hscroll and segs and app.fixed[row]:
+            segs = scroll_code(segs, app.fixed[row], app.hscroll)
         x, room = dx + 1, dw - 2
         for text, attr in segs:
             text = clip(text, room)
@@ -371,7 +397,8 @@ def draw(win, app):
         with open(dump, "w") as f:
             f.write(f"focus={app.focus} dropdown={app.dropdown.title if app.dropdown else '-'} "
                     f"base={app.base.value} compare={app.target.value} files={len(app.rows)} "
-                    f"file={app.file_cursor} scroll={app.scroll} sel={app.sel} status={app.status}\n")
+                    f"file={app.file_cursor} scroll={app.scroll} hscroll={app.hscroll} sel={app.sel} "
+                    f"status={app.status}\n")
             for y in range(H):
                 f.write(win.instr(y, 0, W * 4).decode("utf-8", "replace").rstrip() + "\n")
 
@@ -435,11 +462,10 @@ def main(win):
     for i, c in enumerate([curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_CYAN,
                            curses.COLOR_YELLOW, curses.COLOR_BLUE, curses.COLOR_WHITE], 1):
         curses.init_pair(i, c, -1)
-    # xterm-256color's XM enables only mode 1000, so the terminal sends no motion while a button
-    # is held. Mode 1002 (motion with a button down) lets the selection grow while dragging.
-    curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
-    os.write(sys.stdout.fileno(), b"\x1b[?1002h")
-    curses.mouseinterval(0)
+    # The viewer reads the mouse reports itself (read_mouse), so curses' mouse support stays off.
+    # Mode 1002 sends motion while a button is down, which lets the selection grow while dragging;
+    # 1006 is the SGR format, which tells release apart and carries the sideways wheel.
+    os.write(sys.stdout.fileno(), b"\x1b[?1002h\x1b[?1006h")
     app = App(ARGS.base, ARGS.compare)
     app.palette = Palette()
     redraw, polled = True, time.monotonic()
@@ -500,11 +526,9 @@ def handle(win, app, ch):
     if ch == curses.KEY_RESIZE:
         return True
     if ch == curses.KEY_MOUSE:
-        try:
-            _, mx, my, _, bstate = curses.getmouse()
-        except curses.error:
-            return True
-        app.on_mouse(my, mx, bstate)
+        report = read_mouse(win)
+        if report:
+            app.on_mouse(*report)
         return True
     H, _ = win.getmaxyx()
     return app.on_key(ch, max(H // 2, 1))
@@ -536,4 +560,4 @@ if __name__ == "__main__":
     try:
         curses.wrapper(main)
     finally:
-        os.write(sys.stdout.fileno(), b"\x1b[?1002l")
+        os.write(sys.stdout.fileno(), b"\x1b[?1006l\x1b[?1002l")

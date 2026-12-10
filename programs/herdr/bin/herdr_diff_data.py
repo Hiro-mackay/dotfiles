@@ -133,6 +133,13 @@ def delta_line_numbers(index, rows):
     return out
 
 
+def gutter_width(segs):
+    """Characters of the line-number gutter, which stays put while the code scrolls sideways; 0 for
+    a row without line numbers"""
+    m = DELTA_NUMBERS.match("".join(t for t, _ in segs))
+    return m.end() if m else 0
+
+
 def raw_line_numbers(index, block):
     """(file, old line, new line) for each line of plain git diff output, used without delta"""
     out, old, new = [], None, None

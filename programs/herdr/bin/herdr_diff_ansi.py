@@ -100,8 +100,30 @@ ESCAPES = {
     "[A": curses.KEY_UP, "OA": curses.KEY_UP, "[B": curses.KEY_DOWN, "OB": curses.KEY_DOWN,
     "[C": curses.KEY_RIGHT, "OC": curses.KEY_RIGHT, "[D": curses.KEY_LEFT, "OD": curses.KEY_LEFT,
     "[5~": curses.KEY_PPAGE, "[6~": curses.KEY_NPAGE, "[H": curses.KEY_HOME, "OH": curses.KEY_HOME,
-    "[F": curses.KEY_END, "OF": curses.KEY_END, "[Z": curses.KEY_BTAB,
+    "[F": curses.KEY_END, "OF": curses.KEY_END, "[Z": curses.KEY_BTAB, "[<": curses.KEY_MOUSE,
 }
+MOUSE = re.compile(r"(\d+);(\d+);(\d+)([Mm])")
+
+
+def read_mouse(win):
+    """Read the rest of an SGR mouse report after its ESC [ <: (code, x, y, released) with x and y
+    from 0, or None for a malformed one. curses' own decoding reads the sideways wheel (codes 66
+    and 67) as a right click and as motion, so the viewer reads the reports itself."""
+    win.nodelay(True)
+    seq = ""
+    try:
+        while len(seq) < 16 and not seq.endswith(("M", "m")):
+            try:
+                c = win.get_wch()
+            except curses.error:
+                break
+            if not isinstance(c, str):
+                break
+            seq += c
+    finally:
+        win.nodelay(False)
+    m = MOUSE.fullmatch(seq)
+    return (int(m[1]), int(m[2]) - 1, int(m[3]) - 1, m[4] == "m") if m else None
 
 
 def read_escape(win):
@@ -206,6 +228,25 @@ def selection_attr(attr, palette):
     pair = curses.pair_number(attr)
     fg = curses.pair_content(pair)[0] if pair else -1
     return palette.attr(fg, SELECTION_BG, attr & ~curses.A_COLOR & ~curses.A_REVERSE)
+
+
+def scroll_code(segs, fixed, cols):
+    """segs with cols display columns cut after the first fixed characters; half of a cut wide
+    character becomes a space"""
+    out = []
+    for text, attr in segs:
+        head, text = text[:fixed], text[fixed:]
+        fixed -= len(head)
+        if head:
+            out.append((head, attr))
+        while text and cols > 0:
+            cols -= width(text[0])
+            text = text[1:]
+        if cols < 0:
+            text, cols = " " + text, 0
+        if text:
+            out.append((text, attr))
+    return out
 
 
 def highlight_gutter(segs, palette):

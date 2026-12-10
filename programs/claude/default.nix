@@ -90,7 +90,14 @@ in
         substituteInPlace $out/skills/poteto-mode/playbooks/opening-a-pr.md \
           --replace-fail \
             "Invoked at the end of every other playbook." \
-            "Invoked only when the user asked for a pull request in this session."
+            "Invoked only when the user asked for a pull request in this session." \
+          --replace-fail \
+            "**Readiness.** Open every PR ready, never as a draft. A built-in PR tool can default to draft, so set \`draft: false\` on every creation call through it. With Origin, pass \`--status open\`. With \`gh\`, omit \`--draft\`. If a PR still opens as a draft, mark it ready through the PR tool, or run \`origin pr ready <number>\` or \`gh pr ready <number>\` according to the resolved forge." \
+            "**Readiness.** Open every PR as a draft (\`gh pr create --draft\`). Only the user marks a PR ready: hand them the \`gh pr ready <number>\` command to paste."
+        substituteInPlace $out/skills/babysit/SKILL.md \
+          --replace-fail \
+            "- \`gh pr ready\` only when all checks are green and no unresolved review comments remain." \
+            "- Never run \`gh pr ready\`. When all checks are green and no unresolved review comments remain, hand the user the \`gh pr ready <number>\` command to paste."
         substituteInPlace $out/skills/reflect/SKILL.md \
           --replace-fail \
             "File each Backlog item to your team's devex or backlog tracker without waiting. Only the Accepted list waits for approval." \
@@ -154,6 +161,18 @@ in
               {
                 type = "command";
                 command = "${potetoReminder}";
+              }
+            ];
+          }
+        ];
+        # The agent never opens a PR for review; see pr-draft-guard.py.
+        PreToolUse = [
+          {
+            matcher = "Bash";
+            hooks = [
+              {
+                type = "command";
+                command = "${pkgs.python3}/bin/python3 -I ${./pr-draft-guard.py}";
               }
             ];
           }

@@ -535,13 +535,14 @@ def changed(ctx, run):
 
 def activate(ctx, run):
     # nh builds as the invoking user and elevates only the activation step, so this works
-    # before darwin-rebuild exists. --no-nom: nix-output-monitor cannot parse Determinate
-    # Nix's JSON log format. --show-activation-logs: activation (Homebrew, defaults,
-    # home-manager) prints as it goes, which is where the sub-phases are told apart.
+    # before darwin-rebuild exists. --no-rom: no live build monitor, this window shows the
+    # output (its old name --no-nom goes in nh 5.0). --show-activation-logs: activation
+    # (Homebrew, defaults, home-manager) prints as it goes, which is where the sub-phases
+    # are told apart.
     # nh darwin rejects a store path ("Nix doesn't support nix store installables", nh
     # 4.5.2), so on macOS nh evaluates the flake again; nh home takes the built path.
     if ctx.darwin:
-        argv = ["nh", "darwin", "switch", "--no-nom", "--show-activation-logs", ctx.flake, "-H", "default", "--", "--impure"]
+        argv = ["nh", "darwin", "switch", "--no-rom", "--show-activation-logs", ctx.flake, "-H", "default", "--", "--impure"]
         marks = (("homebrew bundle", "brew bundle"), ("activating home-manager", "home-manager"))
         run.enter("system")
 
@@ -552,7 +553,7 @@ def activate(ctx, run):
 
         run.watch = watch
     else:
-        argv = ["nh", "home", "switch", "--no-nom", "--show-activation-logs", ctx.built, "-b", "backup", "--", "--impure"]
+        argv = ["nh", "home", "switch", "--no-rom", "--show-activation-logs", ctx.built, "-b", "backup", "--", "--impure"]
         run.enter("home-manager")
     require(run, argv)
     run.enter(None)

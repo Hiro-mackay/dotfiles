@@ -42,6 +42,8 @@ jobs:
             exit 1
           fi
       - run: nix fmt -- --ci
+      # dotup's terminal behavior (prompts, Ctrl-C, what nh is given), with fake tools.
+      - run: python3 nix/dotup_test.py
 
   darwin:
     # The macOS configuration, without a Mac. check evaluates it; this asks the binary

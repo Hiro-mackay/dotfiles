@@ -23,19 +23,11 @@ export NI_GLOBAL_AGENT="pnpm"
 # -----------------
 #  Dotfiles
 # -----------------
-# Pull this repo and apply it (Nix packages pinned in flake.lock; activation only when
-# something changed), then upgrade Homebrew apps and install and upgrade mise tools.
+# Pull this repo, apply it (Nix packages pinned in flake.lock; activation only when
+# something changed), upgrade Homebrew apps, and install and upgrade mise tools. Every
+# phase is timed (nix/dotup.py); the full output of a run is in ~/.local/state/dotup.
 # --no-upgrade (-nu) only applies: it still installs missing mise tools, but upgrades
 # nothing.
 dotup() {
-  local upgrade=1
-  case ${1:-} in --no-upgrade | -nu) upgrade= ;; esac
-  git -C "$DOTFILES_DIR" pull --ff-only && nix run "$DOTFILES_DIR#switch" || return
-  if [[ -n $upgrade ]] && command -v brew >/dev/null; then brew upgrade || return; fi
-  # From $HOME, so only the global tools are handled, not those of the project dotup
-  # was run from.
-  (
-    cd || exit
-    mise install --yes && { [[ -z $upgrade ]] || mise upgrade --yes; }
-  )
+  nix run "$DOTFILES_DIR#switch" -- --full "$@"
 }

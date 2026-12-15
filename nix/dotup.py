@@ -347,6 +347,7 @@ def capture(argv):
 @dataclass
 class Ctx:
     dir: str
+    source: str
     full: bool
     force: bool
     upgrade: bool
@@ -357,7 +358,10 @@ class Ctx:
 
     @property
     def flake(self):
-        return os.path.realpath(self.dir)
+        # dotup pulls first, so it builds the working tree it pulled into. A plain switch
+        # builds the flake it was started from (a worktree, a clone, or GitHub), so the
+        # edits applied are the ones the user is looking at.
+        return os.path.realpath(self.dir) if self.full else f"path:{self.source}"
 
 
 def pull(ctx, run):
@@ -614,6 +618,7 @@ def main(argv, darwin=IS_DARWIN):
     t0 = time.monotonic()
     ctx = Ctx(
         dir=os.environ.get("DOTFILES_DIR") or os.getcwd(),
+        source=os.environ["DOTFILES_SOURCE"],
         full="--full" in argv,
         force="--force" in argv,
         upgrade=not {"--no-upgrade", "-nu"} & set(argv),
@@ -621,7 +626,7 @@ def main(argv, darwin=IS_DARWIN):
     )
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     ui = Ui(state / "dotup", t0)
-    ui.write(f"{'dotup' if ctx.full else 'switch'}  {tilde(ctx.dir)}\n\n")
+    ui.write(f"{'dotup' if ctx.full else 'switch'}  {tilde(ctx.dir) if ctx.full else ctx.source}\n\n")
     run = None
     try:
         for phase in PHASES:

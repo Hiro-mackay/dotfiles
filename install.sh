@@ -72,7 +72,7 @@ fi
 log "Applying the configuration"
 cd "$DOTFILES"
 # --force: activate even when nothing changed, so a rerun repairs a half-applied setup.
-DOTFILES_DIR="$DOTFILES" nix run .#switch -- --force
+nix run .#switch -- --force
 
 if [ "$OS" = Linux ] && [ "$(basename "${SHELL:-}")" != zsh ]; then
     log "To make zsh the login shell:"

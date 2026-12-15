@@ -123,7 +123,10 @@
       homeConfigurations = lib.genAttrs linuxSystems mkHome;
 
       packages = forAllSystems (system: {
-        switch = import ./nix/switch.nix { pkgs = nixpkgs.legacyPackages.${system}; };
+        switch = import ./nix/switch.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          flake = self.outPath;
+        };
       });
 
       # Evaluating these catches module errors in every configuration.

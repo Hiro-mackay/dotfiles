@@ -4,6 +4,7 @@ sudo and mise. Needs python3 and git; changes nothing outside a temporary direct
   python3 nix/dotup_test.py
 """
 
+import json
 import os
 import pty
 import re
@@ -186,9 +187,7 @@ esac""")
     def mise_row(self):
         code, _, raw = self.box.run(["--full"])
         self.assertEqual(code, 0)
-        screen = Screen(rows=60)
-        screen.feed(raw)
-        return next(line for line in screen.text().splitlines() if "✓ mise" in line)
+        return next(line for line in rendered(raw).splitlines() if "✓ mise" in line)
 
     def test_mise_lists_only_the_versions_it_installed(self):
         self.fake_mise(upgraded=True)
@@ -199,6 +198,59 @@ esac""")
     def test_mise_says_up_to_date_when_nothing_changed(self):
         self.fake_mise(upgraded=False)
         self.assertIn("up to date", self.mise_row())
+
+    def fake_pull(self, path):
+        repo = self.box.repo
+        self.box.fake("git", f"""case "$*" in *"pull --ff-only"*)
+  mkdir -p "{repo}/$(dirname {path})" && echo changed >>"{repo}/{path}"
+  {REAL_GIT} -C "{repo}" add -A
+  exec {REAL_GIT} -C "{repo}" -c user.email=t@t -c user.name=t commit -q -m "change {path}" ;;
+esac
+exec {REAL_GIT} "$@"
+""")
+        self.box.fake("nix", f"""case "$1" in
+  run) printf "%s\\n" "$*" >"{self.box.dir}/nix-run"; printf "%s" "$DOTUP_RESUME" >"{self.box.dir}/resume" ;;
+  *) echo {BUILT} ;;
+esac""")
+
+    def test_a_pulled_dotup_takes_over_the_rest_of_the_run(self):
+        self.fake_pull("nix/dotup.py")
+        code, _, raw = self.box.run(["--full", "-nu"])
+        raw = rendered(raw)
+        self.assertEqual(code, 0)
+        self.assertIn(f"run {os.path.realpath(self.box.repo)}#switch -- --full -nu", self.box.read("nix-run"))
+        resume = json.loads(self.box.read("resume"))
+        self.assertTrue(Path(resume["log"]).exists(), "the new dotup writes to the same log")
+        self.assertIn("✓ pull", raw)
+        self.assertNotIn("✓ mise", raw, "the old dotup stops after pull")
+
+    def test_a_pull_that_leaves_dotup_alone_does_not_restart(self):
+        self.fake_pull("README.md")
+        code, _, raw = self.box.run(["--full", "-nu"])
+        raw = rendered(raw)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.box.read("nix-run"), "")
+        self.assertIn("✓ mise", raw)
+
+    def test_a_resumed_dotup_skips_pull_and_counts_from_the_first_start(self):
+        log = self.box.dir / "state" / "dotup" / "first.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("12:00:00 +00:00 pull up to date\n")
+        os.environ["DOTUP_RESUME"] = json.dumps({"log": str(log), "started": time.time() - 65})
+        self.addCleanup(os.environ.pop, "DOTUP_RESUME")
+        code, _, raw = self.box.run(["--full", "-nu"])
+        raw = rendered(raw)
+        self.assertEqual(code, 0)
+        self.assertNotIn("dotup  ", raw, "no second header")
+        self.assertNotIn("✓ pull", raw)
+        self.assertRegex(raw, r"done in 1m0[5-9]s")
+        self.assertTrue(log.read_text().startswith("12:00:00 +00:00 pull"), "appends to the first log")
+
+
+def rendered(raw):
+    screen = Screen(rows=60)
+    screen.feed(raw)
+    return screen.text()
 
 
 if __name__ == "__main__":

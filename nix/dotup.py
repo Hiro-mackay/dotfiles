@@ -186,7 +186,7 @@ class Stream:
 class Ui:
     """Terminal output and the log file. Off a terminal it prints the log lines."""
 
-    def __init__(self, log_dir, t0):
+    def __init__(self, log_dir, t0, path=None):
         self.tty = sys.stdout.isatty()
         self.t0 = t0
         self.run = None
@@ -194,7 +194,7 @@ class Ui:
         self.last_draw = 0.0
         self.frame = 0
         log_dir.mkdir(parents=True, exist_ok=True)
-        self.path = log_dir / f"{datetime.now():%Y%m%d-%H%M%S}.log"
+        self.path = Path(path) if path else log_dir / f"{datetime.now():%Y%m%d-%H%M%S}.log"
         self.file = open(self.path, "a", encoding="utf-8")
         for old in sorted(log_dir.glob("*.log"))[:-LOG_KEEP]:
             old.unlink(missing_ok=True)
@@ -358,6 +358,8 @@ class Ctx:
     upgrade: bool
     darwin: bool
     built: str = ""
+    # Set by pull when it brought a new dotup: main restarts on the new version.
+    restart: bool = False
     unchanged: bool = False
     sudo_stop: threading.Event | None = None
 
@@ -385,6 +387,10 @@ def pull(ctx, run):
     after = capture(git + ["rev-parse", "HEAD"])
     if before == after:
         return "up to date"
+    # This process runs the dotup built before the pull; a new one would only take effect
+    # on the next run.
+    ctx.restart = bool(subprocess.run(
+        git + ["diff", "--quiet", before, after, "--", "nix/dotup.py", "nix/switch.nix"]).returncode)
     count = capture(git + ["rev-list", "--count", f"{before}..{after}"])
     subject = capture(git + ["log", "-1", "--format=%s", after])
     return f"{count} commit{'' if count == '1' else 's'}  {subject}"
@@ -621,7 +627,7 @@ class Phase:
 
 
 PHASES = (
-    Phase("pull", lambda c: c.full, pull),
+    Phase("pull", lambda c: c.full and RESUME not in os.environ, pull),
     Phase("sudo", lambda c: c.darwin, sudo),
     Phase("nix", lambda c: True, nix),
     Phase("activate", lambda c: not c.unchanged, activate),
@@ -637,6 +643,20 @@ USAGE = """usage: dotup [--full] [--force] [--no-upgrade | -nu]
 """
 
 
+# Set when dotup restarts itself after pulling a new version of itself: {"log", "started"}.
+RESUME = "DOTUP_RESUME"
+
+
+def restart(ctx, ui, argv):
+    """Runs the pulled dotup for the remaining phases, in this terminal and log."""
+    ui.log("pull", "dotup itself changed; continuing on the new version")
+    ui.close()
+    ui.file.close()
+    resume = json.dumps({"log": str(ui.path), "started": time.time() - (time.monotonic() - ui.t0)})
+    argv = ["nix", "run", f"{os.path.realpath(ctx.dir)}#switch", "--", *argv]
+    os.execvpe("nix", argv, dict(os.environ, **{RESUME: resume}))
+
+
 def main(argv, darwin=IS_DARWIN):
     if {"-h", "--help"} & set(argv):
         print(USAGE, end="")
@@ -645,7 +665,8 @@ def main(argv, darwin=IS_DARWIN):
     if unknown:
         print(f"dotup: unknown option {sorted(unknown)[0]}\n{USAGE}", end="", file=sys.stderr)
         return 2
-    t0 = time.monotonic()
+    resume = json.loads(os.environ.get(RESUME) or "{}")
+    t0 = time.monotonic() - (time.time() - resume["started"] if resume else 0)
     ctx = Ctx(
         dir=os.environ.get("DOTFILES_DIR") or os.getcwd(),
         source=os.environ["DOTFILES_SOURCE"],
@@ -655,8 +676,9 @@ def main(argv, darwin=IS_DARWIN):
         darwin=darwin,
     )
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    ui = Ui(state / "dotup", t0)
-    ui.write(f"{'dotup' if ctx.full else 'switch'}  {tilde(ctx.dir) if ctx.full else ctx.source}\n\n")
+    ui = Ui(state / "dotup", t0, resume.get("log"))
+    if not resume:
+        ui.write(f"{'dotup' if ctx.full else 'switch'}  {tilde(ctx.dir) if ctx.full else ctx.source}\n\n")
     run = None
     try:
         for phase in PHASES:
@@ -670,6 +692,8 @@ def main(argv, darwin=IS_DARWIN):
                 return 1
             ui.finish(run, summary)
             run = None
+            if ctx.restart:
+                restart(ctx, ui, argv)
         total = fmt(time.monotonic() - t0)
         ui.log("total", f"done in {total}")
         ui.write(f"\ndone in {total}   log {tilde(ui.path)}\n")

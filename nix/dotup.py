@@ -526,8 +526,10 @@ def activate(ctx, run):
     # before darwin-rebuild exists. --no-nom: nix-output-monitor cannot parse Determinate
     # Nix's JSON log format. --show-activation-logs: activation (Homebrew, defaults,
     # home-manager) prints as it goes, which is where the sub-phases are told apart.
+    # nh darwin rejects a store path ("Nix doesn't support nix store installables", nh
+    # 4.5.2), so on macOS nh evaluates the flake again; nh home takes the built path.
     if ctx.darwin:
-        argv = ["nh", "darwin", "switch", "--no-nom", "--show-activation-logs", ctx.built, "-H", "default", "--", "--impure"]
+        argv = ["nh", "darwin", "switch", "--no-nom", "--show-activation-logs", ctx.flake, "-H", "default", "--", "--impure"]
         marks = (("homebrew bundle", "brew bundle"), ("activating home-manager", "home-manager"))
         run.enter("system")
 

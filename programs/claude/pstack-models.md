@@ -8,7 +8,7 @@ perf-issue: opus
 hillclimb: opus
 judgment and prose: opus
 strongest judgment: fable
-how explorer: opus
+how explorer: sonnet
 how explainer: opus
 why investigators: opus
 why synthesizer: opus
@@ -16,11 +16,11 @@ reflect tooling: opus
 reflect judgment, divergent, synthesizer: opus
 arena runners: opus, fable, sonnet, haiku
 arena cross-judge pool: opus, fable, sonnet, haiku
-swarm workers: opus
+swarm workers: sonnet
 architect runners: opus, fable, sonnet, haiku
 interrogate reviewers: opus, fable, sonnet, haiku
-thermos reviewers: opus
-no-comments reviewer: opus
+thermos reviewers: sonnet
+no-comments reviewer: sonnet
 
 default effort: session
 session hook: on

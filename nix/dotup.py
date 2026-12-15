@@ -327,8 +327,13 @@ def spawn(run, argv, *, env=None, cwd=None, out=None, err=None):
             stream.close()
         return proc.wait()
     finally:
+        # Ctrl-C reached the child too. Let it clean up first: brew puts the previous keg
+        # back and links it again when interrupted mid-upgrade.
         if proc.poll() is None:
-            proc.kill()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def require(run, argv, **kw):

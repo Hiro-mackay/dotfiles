@@ -367,7 +367,14 @@ class Ctx:
 def pull(ctx, run):
     git = ["git", "-C", ctx.dir]
     before = capture(git + ["rev-parse", "HEAD"])
-    require(run, git + ["pull", "--ff-only"])
+    # On the terminal, not through spawn: a passphrase or credential prompt would be
+    # erased by the redraw.
+    run.ui.log(run.name, "$ " + " ".join(git + ["pull", "--ff-only"]))
+    paused = run.ui.pause()
+    rc = subprocess.run(git + ["pull", "--ff-only"]).returncode
+    run.ui.resume(paused)
+    if rc:
+        raise Fail(f"git pull exited with status {rc}")
     after = capture(git + ["rev-parse", "HEAD"])
     if before == after:
         return "up to date"

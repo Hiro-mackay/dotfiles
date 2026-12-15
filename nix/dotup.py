@@ -374,9 +374,11 @@ def pull(ctx, run):
     before = capture(git + ["rev-parse", "HEAD"])
     # On the terminal, not through spawn: a passphrase or credential prompt would be
     # erased by the redraw.
-    run.ui.log(run.name, "$ " + " ".join(git + ["pull", "--ff-only"]))
+    # --quiet: a prompt still shows, "Already up to date." does not.
+    argv = git + ["pull", "--ff-only", "--quiet"]
+    run.ui.log(run.name, "$ " + " ".join(argv))
     paused = run.ui.pause()
-    rc = subprocess.run(git + ["pull", "--ff-only"]).returncode
+    rc = subprocess.run(argv).returncode
     run.ui.resume(paused)
     if rc:
         raise Fail(f"git pull exited with status {rc}")
@@ -465,7 +467,8 @@ class NixLog:
                 entry, body, cat = self.entries[ident]
                 if entry and cat == "download" and fields[1]:
                     entry.text = f"{body} {fields[0] / 2**20:.1f}/{fields[1] / 2**20:.1f} MiB"
-        elif action == "msg" and ev.get("msg"):
+        elif action == "msg" and ev.get("msg") and not ev["msg"].startswith("evaluating file "):
+            # -v is for the activity events; its one line per evaluated file is noise.
             for part in ev["msg"].splitlines():
                 if part.strip():
                     self.run.line(part)
@@ -536,13 +539,12 @@ def changed(ctx, run):
 def activate(ctx, run):
     # nh builds as the invoking user and elevates only the activation step, so this works
     # before darwin-rebuild exists. --no-rom: no live build monitor, this window shows the
-    # output (its old name --no-nom goes in nh 5.0). --show-activation-logs: activation
-    # (Homebrew, defaults, home-manager) prints as it goes, which is where the sub-phases
-    # are told apart.
+    # output (its old name --no-nom goes in nh 5.0). nh prints activation (Homebrew,
+    # defaults, home-manager) as it goes, which is where the sub-phases are told apart.
     # nh darwin rejects a store path ("Nix doesn't support nix store installables", nh
     # 4.5.2), so on macOS nh evaluates the flake again; nh home takes the built path.
     if ctx.darwin:
-        argv = ["nh", "darwin", "switch", "--no-rom", "--show-activation-logs", ctx.flake, "-H", "default", "--", "--impure"]
+        argv = ["nh", "darwin", "switch", "--no-rom", ctx.flake, "-H", "default", "--", "--impure"]
         marks = (("homebrew bundle", "brew bundle"), ("activating home-manager", "home-manager"))
         run.enter("system")
 
@@ -553,7 +555,7 @@ def activate(ctx, run):
 
         run.watch = watch
     else:
-        argv = ["nh", "home", "switch", "--no-rom", "--show-activation-logs", ctx.built, "-b", "backup", "--", "--impure"]
+        argv = ["nh", "home", "switch", "--no-rom", ctx.built, "-b", "backup", "--", "--impure"]
         run.enter("home-manager")
     require(run, argv)
     run.enter(None)
@@ -579,23 +581,36 @@ def brew(ctx, run):
     return " · ".join(run.parts(("update",)))
 
 
+def installed_tools(home):
+    """Tool -> installed versions, from mise itself rather than its progress output, which
+    marks every tool it checks with the same ✓ as one it installed."""
+    try:
+        out = subprocess.run(["mise", "ls", "--installed", "--json"], cwd=home, capture_output=True, text=True).stdout
+        tools = json.loads(out or "{}")
+    except (OSError, ValueError):
+        return {}
+    return {
+        tool: {v["version"] for v in versions if isinstance(v, dict) and "version" in v}
+        for tool, versions in tools.items()
+        if isinstance(versions, list)
+    }
+
+
 def mise(ctx, run):
-    installed = {}
-    done = re.compile(r"^mise\s+✓\s+(\S+?)@(\S+)")
-
-    def watch(text):
-        found = done.match(text)
-        if found:
-            installed[re.split(r"[:/]", found.group(1))[-1]] = found.group(2)
-
-    run.watch = watch
     # From $HOME, so only the global tools are handled, not those of the project dotup was
     # run from.
     home = str(Path.home())
+    before = installed_tools(home)
     require(run, ["mise", "install", "--yes"], cwd=home)
     if ctx.upgrade:
         require(run, ["mise", "upgrade", "--yes"], cwd=home)
-    return " · ".join(f"{t} {v}" for t, v in installed.items()) or "up to date"
+    after = installed_tools(home)
+    new = [
+        f"{re.split(r'[:/]', tool)[-1]} {v}"
+        for tool, versions in after.items()
+        for v in sorted(versions - before.get(tool, set()))
+    ]
+    return " · ".join(new) or "up to date"
 
 
 @dataclass(frozen=True)

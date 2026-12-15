@@ -174,6 +174,32 @@ wait""")
         self.assertIn(f"{os.path.realpath(self.box.repo)} -H default", full, "dotup hands nh the pulled working tree")
         self.assertNotIn(BUILT, plain + full, "nh darwin rejects a store path")
 
+    def fake_mise(self, upgraded):
+        tools = '"deno": [{"version": "2.9.8"}], "node": [{"version": "24.24.0"}'
+        after = tools + (', {"version": "24.25.0"}' if upgraded else "")
+        self.box.fake("mise", f"""case "$1" in
+  ls) if [ -e "{self.box.dir}/upgraded" ]; then echo '{{{after}]}}'; else echo '{{{tools}]}}'; fi ;;
+  upgrade) echo "mise ✓ deno  1ms"; echo "mise ✓ node  1ms"; touch "{self.box.dir}/upgraded" ;;
+  *) echo "mise ⇢ deno@latest  0ms · already installed" ;;
+esac""")
+
+    def mise_row(self):
+        code, _, raw = self.box.run(["--full"])
+        self.assertEqual(code, 0)
+        screen = Screen(rows=60)
+        screen.feed(raw)
+        return next(line for line in screen.text().splitlines() if "✓ mise" in line)
+
+    def test_mise_lists_only_the_versions_it_installed(self):
+        self.fake_mise(upgraded=True)
+        row = self.mise_row()
+        self.assertIn("node 24.25.0", row)
+        self.assertNotIn("deno", row, "a tool mise only checked is not listed")
+
+    def test_mise_says_up_to_date_when_nothing_changed(self):
+        self.fake_mise(upgraded=False)
+        self.assertIn("up to date", self.mise_row())
+
 
 if __name__ == "__main__":
     unittest.main()

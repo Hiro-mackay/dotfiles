@@ -28,7 +28,7 @@ let
   # a long session lose. Skipped in print-mode runs, as i-have-adhd is below.
   potetoReminder = pkgs.writeShellScript "poteto-reminder" ''
     case "$CLAUDE_CODE_ENTRYPOINT" in sdk-*) exit 0 ;; esac
-    echo '実装、レビュー、洗い出し、原因の分からないバグなら、まず `pstack:poteto-mode` を呼ぶ。'
+    echo '複数ファイルの変更、設計の選択、原因の分からないバグや性能の問題なら、まず `pstack:poteto-mode` を呼ぶ。レビューは `pstack:interrogate` か `pstack:thermos` を直接呼ぶ。小さい変更と質問は直接やる。'
   '';
   hook = arg: [
     {

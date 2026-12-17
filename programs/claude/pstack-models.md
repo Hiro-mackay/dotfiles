@@ -14,11 +14,11 @@ why investigators: opus
 why synthesizer: opus
 reflect tooling: opus
 reflect judgment, divergent, synthesizer: opus
-arena runners: opus, fable, sonnet, haiku
+arena runners: opus, sonnet
 arena cross-judge pool: opus, fable, sonnet, haiku
 swarm workers: sonnet
-architect runners: opus, fable, sonnet, haiku
-interrogate reviewers: opus, fable, sonnet, haiku
+architect runners: opus, sonnet
+interrogate reviewers: opus, sonnet
 thermos reviewers: sonnet
 no-comments reviewer: sonnet
 

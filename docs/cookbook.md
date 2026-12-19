@@ -116,3 +116,7 @@ The Claude Code and Codex plugins are left out: read an update's diff, then run
 `nix flake update <name>` (names in `flake.nix`); the waiting update keeps them. Any other
 input changed on `main` while an update waits makes the next Monday's run drop that update
 and start a new one.
+
+mise on macOS is pinned by hand in `programs/mise` (the official release binary) until
+nixpkgs ships 2026.12.2 or later; the weekly update does not move it. Once nixpkgs is new
+enough, the configuration uses nixpkgs' mise again; then delete the pin.

@@ -41,7 +41,7 @@ cheat() {
   WORKTREE
     gwa <branch>   create new branch worktree
     gws [branch]   switch picker, or open existing branch
-    gwr [branch]   remove worktree
+    gwr [branch]   remove worktree (gwr -f: also with changes or submodules, confirms)
 
   CREATE
     gcreate <name>                    create empty public repo + clone via ghq

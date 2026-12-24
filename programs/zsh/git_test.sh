@@ -7,7 +7,7 @@ set -eu
 rc=$(cd "$(dirname "$0")" && pwd)/rc.d/git.zsh
 T=$(mktemp -d)
 T=$(cd "$T" && pwd -P)
-trap 'rm -rf "$T"' EXIT
+trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 mkdir "$T/bin" "$T/home"
 # The only PATH the helpers get: anything else (gh, say) fails instead of running.
 for t in awk basename cat dirname find git grep head realpath rm rsync sed sh uname zsh; do
@@ -22,6 +22,14 @@ cat >"$T/home/.gitconfig" <<'CONF'
 [protocol "file"]
 	allow = always
 CONF
+# Stands in for the one thing sudo is used for, and only inside the temporary directory.
+cat >"$T/bin/sudo" <<SUDO
+#!/bin/sh
+case "\$*" in "rm -rf $T/r."*) ;; *) echo "sudo refused: \$*" >&2 && exit 1 ;; esac
+echo "sudo \$*"
+$(command -v chmod) -R u+w "\$3" && exec "\$@"
+SUDO
+chmod +x "$T/bin/sudo"
 isolated() { env -i PATH="$T/bin" HOME="$T/home" GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$T" "$@"; }
 g() { isolated git "$@"; }
 
@@ -61,5 +69,69 @@ run '' 'gwr elsewhere' >/dev/null
 check "gwr finds a branch's worktree in any directory" '' "$([ -d ../other ] && echo there)"
 check "gwa names the directory after the branch's end" "$up/repo_new [0]" "$(end "$(run '' 'gwa feat/new main')")"
 has "gwr refuses the main worktree" 'Cannot remove the main worktree.' "$(run '' 'gwr main')"
+
+# gwr removes what git agrees to remove; the rest takes gwr -f and a y.
+worktree() { g worktree add -q -b "$1" "../$1"; } # worktree <name>
+left() { ls -d "../$1" 2>/dev/null || true; }     # left <path>: that path, if still there
+new; up=${PWD%/repo}
+worktree clean
+cd ../clean
+out=$(run '' gwr)
+check "gwr removes the worktree it is in, and leaves it" "$up/repo [0]" "$(end "$out")"
+cd ../repo
+check "gwr removes a clean worktree" '' "$(left clean)"
+
+worktree dirty; echo new >../dirty/new; echo edit >../dirty/a
+out=$(run y 'gwr dirty')
+check "gwr keeps uncommitted changes" ../dirty/new "$(left dirty/new)"
+has "gwr shows git's reason" 'contains modified or untracked files' "$out"
+has "gwr names gwr -f" 'gwr -f dirty' "$out"
+out=$(run n 'gwr -f dirty')
+has "gwr -f lists an edit" ' M a' "$out"
+has "gwr -f lists an untracked file" '?? new' "$out"
+check "gwr -f asks first" ../dirty/new "$(left dirty/new)"
+run y 'gwr -f dirty' >/dev/null
+check "gwr -f removes it" '' "$(left dirty)"
+
+worktree locked; g worktree lock --reason 'on a USB disk' ../locked
+for f in '' '-f '; do
+    out=$(run y "gwr ${f}locked")
+    check "gwr ${f}keeps a locked worktree" ../locked "$(left locked)"
+    has "gwr ${f}names the unlock" "locked on a USB disk. To remove it, first run: git worktree unlock $up/locked" "$out"
+done
+
+# A directory that cannot be deleted, as Docker leaves them.
+echo built/ >.git/info/exclude
+worktree docker; mkdir ../docker/built; echo x >../docker/built/x; chmod a-w ../docker/built
+out=$(run y 'gwr docker')
+has "gwr names gwr -f for files it may not delete" 'gwr -f docker' "$out"
+has "gwr leaves that worktree whole" "$up/docker" "$(g worktree list)"
+check "gwr does not use sudo" '' "$(echo "$out" | grep '^sudo' || true)"
+cd ../docker
+out=$(run y 'gwr -f')
+cd ../repo
+has "gwr -f uses sudo there" "sudo rm -rf $up/docker" "$out"
+check "gwr -f then removes it" "$up/repo [0]" "$(left docker)$(end "$out")"
+check "git no longer lists it" '' "$(g worktree list | grep docker || true)"
+
+# Submodules: their unpushed commits exist only inside the worktree.
+g init -q ../lib && g -C ../lib commit -q --allow-empty -m lib
+g submodule --quiet add "$up/lib" lib && g commit -qm lib
+worktree subs; g -C ../subs submodule --quiet update --init
+g -C ../subs/lib commit -q --allow-empty -m 'only here'
+g -C ../subs commit -qam bump
+echo stashed >../subs/lib/s; g -C ../subs/lib add s; g -C ../subs/lib stash -q
+out=$(run y 'gwr subs')
+has "gwr shows why git refuses submodules" 'containing submodules cannot be' "$out"
+check "gwr keeps the submodule" ../subs/lib "$(left subs/lib)"
+echo new >../subs/lib/new
+out=$(run n 'gwr -f subs')
+has "gwr -f lists a submodule's changes" "in lib:"$'\n'"?? new" "$out"
+has "gwr -f lists its unpushed commit" 'only here' "$out"
+has "gwr -f lists its stash" 'stash@{0}' "$out"
+g -C ../subs submodule --quiet deinit -f lib && rmdir ../subs/lib
+has "gwr -f lists the commit after a deinit too" 'only here' "$(run n 'gwr -f subs')"
+run y 'gwr -f subs' >/dev/null
+check "gwr -f removes a worktree with submodules" '' "$(left subs)"
 
 [ "$fails" = 0 ] || { echo "$fails failed" && exit 1; }

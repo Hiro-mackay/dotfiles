@@ -403,51 +403,88 @@ gwi() {
   fi
 }
 
+# What removing a worktree destroys: uncommitted files, and what exists only in its
+# submodules, whose repositories git keeps inside the worktree's own git directory
+# (also after `git submodule deinit`, hence the search there).
+_gwt_losses() {
+  local target="$1" repo commits
+  git -C "$target" status --short || return 1
+  git -C "$target" submodule --quiet foreach --recursive '
+    changes=$(git status --short) || exit 1
+    [ -z "$changes" ] || printf "in %s:\n%s\n" "$displaypath" "$changes"' || return 1
+
+  local git_dir=$(git -C "$target" rev-parse --absolute-git-dir)
+  for repo in "$git_dir"/modules/**/objects(N/:h); do
+    commits=$(git --git-dir="$repo" log --oneline HEAD --branches --not --remotes &&
+      git --git-dir="$repo" stash list) || return 1
+    [[ -z "$commits" ]] || printf 'on no remote, in %s:\n%s\n' "${repo#$git_dir/modules/}" "$commits"
+  done
+}
+
+# gwr [-f] [branch] — remove a worktree. When git refuses, gwr stops; gwr -f shows
+# what would be lost, asks, and removes it anyway.
 gwr() {
+  local force
+  [[ "$1" == "-f" ]] && { force=1; shift; }
   local branch="${1:-$(git branch --show-current)}"
 
   local main_path
   main_path=$(_gwt_main_path) || return 1
-  local abs_target=$(_gwt_path_of "$branch")
+  local target=$(_gwt_path_of "$branch")
 
-  if [[ "$abs_target" == "$main_path" ]]; then
+  if [[ "$target" == "$main_path" ]]; then
     echo "Cannot remove the main worktree."
     return 1
   fi
-  if [[ ! -d "$abs_target" ]]; then
+  local locked=$(git worktree list --porcelain | awk -v entry="worktree $target" '
+    /^worktree /      { here = ($0 == entry) }
+    here && /^locked/ { print }')
+  if [[ -n "$locked" ]]; then
+    echo "error: '$branch' is $locked. To remove it, first run: git worktree unlock ${(q)target}" >&2
+    return 1
+  fi
+  if [[ ! -d "$target" ]]; then
     git worktree prune 2>/dev/null
     echo "Worktree for '$branch' is already clean."
     return 0
   fi
 
-  if [[ "$(realpath "$PWD")/" == "$abs_target/"* ]]; then
-    cd "$main_path"
-  fi
+  # Look for directories git may not delete first: it would stop at one with half the
+  # files gone and the worktree already off its list.
+  local dir undeletable
+  for dir in "$target" "$target"/**/*(ND/); do
+    [[ -w "$dir" ]] || { undeletable="$dir"; break; }
+  done
 
-  # Check for uncommitted changes before removal
-  local changes
-  if ! changes=$(git -C "$abs_target" status --porcelain); then
-    echo "error: cannot check '$branch' for uncommitted changes; not removing it" >&2
-    return 1
-  fi
-  if [[ -n "$changes" ]]; then
-    echo "error: '$branch' has uncommitted changes" >&2
-    git -C "$abs_target" status --short >&2
-    return 1
-  fi
-
-  echo "Removing worktree: $branch"
-  if ! git worktree remove "$abs_target" 2>/dev/null; then
-    echo "git worktree remove failed, forcing cleanup..."
-    if ! rm -rf "$abs_target" 2>/dev/null; then
+  if [[ -n "$force" ]]; then
+    local losses reply
+    if ! losses=$(_gwt_losses "$target"); then
+      echo "error: cannot tell what removing '$branch' would lose; not removing it" >&2
+      return 1
+    fi
+    echo "Will remove $target and lose:"
+    print -r -- "${losses:-(nothing uncommitted or unpushed)}"
+    echo ""
+    read "reply?Proceed? [y/N] "
+    [[ "$reply" =~ ^[Yy]$ ]] || return 1
+    if [[ -n "$undeletable" ]]; then
       echo "Directory contains files owned by another user (e.g. Docker). Using sudo..."
-      if ! sudo rm -rf "$abs_target"; then
-        echo "error: failed to remove $abs_target" >&2
+      if ! sudo rm -rf "$target"; then
+        echo "error: failed to remove $target" >&2
         return 1
       fi
     fi
-    git worktree prune 2>/dev/null
+    git -C "$main_path" worktree remove --force "$target" || return 1
+  elif [[ -n "$undeletable" ]]; then
+    echo "error: no permission to delete $undeletable (e.g. made by Docker). To remove it with sudo: gwr -f $branch" >&2
+    return 1
+  elif ! git -C "$main_path" worktree remove "$target"; then
+    git -C "$target" status --short >&2
+    echo "To see what would be lost and remove it anyway: gwr -f $branch" >&2
+    return 1
   fi
+
+  [[ -d "$PWD" ]] || cd "$main_path"
   echo "Removed: $branch"
   echo "Current directory: $PWD"
 }

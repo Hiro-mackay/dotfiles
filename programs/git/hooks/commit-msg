@@ -39,10 +39,18 @@ check() { # check <what> <text>
 $found"
 }
 
-names=$(git -c core.quotepath=false diff --cached --name-only --no-renames --diff-filter=d)
-check "a file name" "$names"
+names=$(git -c core.quotepath=false diff --cached --name-only --no-renames --diff-filter=A)
+check "a new file name" "$names"
 added=$(git diff --cached -U0 --no-renames --no-color --no-ext-diff --no-textconv)
-check "an added line" "$(printf '%s\n' "$added" | sed -n 's/^+//p')"
+# Not the "+++ b/<file>" above each file's lines.
+check "an added line" "$(printf '%s\n' "$added" |
+    awk '/^diff --git / { head = 1 } /^@@/ { head = 0 } !head && /^\+/ { print substr($0, 2) }')"
+# Before the editor opens on an existing message (commit --amend, a reword in rebase -i),
+# leave it: the edit may take the string out, and commit-msg reads the result.
+case "${0##*/}:${2:-}:${GIT_EDITOR:-}" in
+*:commit::) ;;
+prepare-commit-msg:commit:*) exit 0 ;;
+esac
 # With an editor the file also holds git's own comments, and the diff with commit -v.
 message=$(cat "$1")
 [ "${GIT_EDITOR:-}" = : ] ||

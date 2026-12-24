@@ -88,8 +88,20 @@ try refused "another committer" env GIT_COMMITTER_EMAIL=taro@private.example git
 remove() { git rm -q old SecretCorp.old && GIT_EDITOR='sed -i.bak 1s/^/msg/' git commit -v; }
 try accepted "removing a string and a file name" remove
 try accepted "a change beside a string" commit old clean
+try accepted "a change to a file with such a name" commit SecretCorp.old clean
 typed() { echo b >a && GIT_EDITOR='sed -i.bak 1s/^/SecretCorp/' git commit -a; }
 try refused "a message typed in the editor" typed
+git checkout -q -B named main && elsewhere commit -q --allow-empty -m 'for SecretCorp'
+amend() { elsewhere commit -q --allow-empty -m 'for SecretCorp' && GIT_EDITOR=$1 git commit --amend --allow-empty; }
+try accepted "an amend that takes a string out of the message" amend 'sed -i.bak s/SecretCorp/them/'
+try refused "an amend that leaves it in" amend true
+reword() {
+    elsewhere commit -q --allow-empty -m 'for SecretCorp'
+    GIT_SEQUENCE_EDITOR='sed -i.bak s/^pick/reword/' GIT_EDITOR=$1 git rebase -q -i --keep-empty HEAD~1
+}
+try accepted "a reword that takes a string out" reword 'sed -i.bak s/SecretCorp/them/'
+try refused "a reword that leaves it in" reword true
+try refused "a string in a picked message, with an editor" env GIT_EDITOR=true git cherry-pick --allow-empty -e named
 
 branch clean f clean
 branch dirty f 'hi SecretCorp'

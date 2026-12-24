@@ -1,11 +1,11 @@
 #!/bin/sh
 # gh, signed in as the account for the repository it acts on: the one named on the
-# command line (-R/--repo, a github.com URL, or `gh repo <cmd> owner/name`), else the
-# current repository. git's settings name it: github.login, which ~/.gitconfig.<owner>
-# sets for its owners' repositories (gh-setup) and programs/git for the rest. Passed through
-# untouched: local commands such as `gh config`, a token already given in
-# GH_TOKEN or GITHUB_TOKEN, a host other than github.com, and GH_NO_AUTO_ACCOUNT (set
-# by gh-setup while it switches accounts).
+# command line (-R/--repo, a github.com URL, or `gh repo <cmd> owner/name`), else the one
+# in GH_REPO, else the current repository. git's settings name it: github.login, which
+# ~/.gitconfig.<owner> sets for its owners' repositories (gh-setup) and programs/git for
+# the rest. Passed through untouched: local commands such as `gh config`, a token already
+# given in GH_TOKEN or GITHUB_TOKEN, a host other than github.com, and GH_NO_AUTO_ACCOUNT
+# (set by gh-setup while it switches accounts).
 gh=@gh@
 # Commands that stay local need no account. Of `gh auth`, only a bare `gh auth token`
 # and `gh auth status` follow the repository; managing the accounts themselves
@@ -17,38 +17,59 @@ fi
 [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}${GH_NO_AUTO_ACCOUNT:-}" ] || exec "$gh" "$@"
 case "${GH_HOST:-github.com}" in github.com) ;; *) exec "$gh" "$@" ;; esac
 
+# owner_of <text>: sets owner if the text has the form of a github.com repository:
+# OWNER/REPO, github.com/OWNER/REPO, or an HTTPS or SSH URL.
+owner_of() {
+    case "$1" in
+    https://github.com/* | ssh://git@github.com/* | git@github.com:* | github.com/*) path=${1#*github.com?} ;;
+    *) path=$1 ;;
+    esac
+    case "$path" in */*) ;; *) return 1 ;; esac
+    owner=${path%%/*} name=${path#*/}
+    name=${name%%[/?#]*}
+    case "$owner" in "" | -* | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    case "$name" in "" | *[!A-Za-z0-9._-]*) return 1 ;; esac
+}
+
 target='' prev=''
 for a in "$@"; do
     case "$prev" in -R | --repo) target=$a ;; esac
     # Values of text and template flags are not the repository to act on.
-    case "$prev" in -b | --body | -t | --title | -m | --message | -n | --notes | --template)
+    case "$prev" in -b | --body | -t | --title | --message | -n | --notes | --template)
         prev='' && continue ;;
     esac
     case "$a" in
     --repo=*) target=${a#--repo=} ;;
     -R?*) target=${a#-R} ;;
-    https://github.com/*/*) [ -n "$target" ] || target=$a ;;
+    https://github.com/*/*) [ -n "$target" ] || [ "${1:-}" = repo ] || target=$a ;;
     esac
     prev=$a
 done
-# `gh repo <cmd> owner/name`: the first argument after <cmd> that is not a flag.
-if [ -z "$target" ] && [ "${1:-}" = repo ]; then
+# As in gh, GH_REPO stands in for -R, only in commands that have -R.
+case "${1:-}:${2:-}" in
+repo:autolink | repo:deploy-key | repo:read-dir | repo:read-file | repo:rename) target=${target:-${GH_REPO:-}} ;;
+repo:*)
+    # The other `gh repo` commands take the repository as an argument: the first one
+    # after <cmd> that looks like one and is not the value of a flag that can look the
+    # same (a branch feature/x, a description CI/CD).
     i=0 prev=''
     for a in "$@"; do
         i=$((i + 1))
         p=$prev prev=$a
         [ "$i" -gt 2 ] || continue
-        case "$p" in --template) continue ;; esac
-        case "$a" in -*) ;; */*) target=$a && break ;; esac
+        case "$p" in -b | --branch | --default-branch | -d | --description | -h | --homepage | -s | --source | -p | --template) continue ;; esac
+        owner_of "$a" && target=$a && break
     done
-fi
+    ;;
+*) target=${target:-${GH_REPO:-}} ;;
+esac
 
 if [ -n "$target" ]; then
-    # [https://]github.com/OWNER/REPO or OWNER/REPO. git itself matches the owner
-    # against the account conditions, outside any repository so its remotes stay out.
-    owner=${target#https://}
-    owner=${owner#github.com/}
-    owner=$(printf '%s' "${owner%%/*}" | tr '[:upper:]' '[:lower:]')
+    # Another host, or not a repository at all: nothing to choose.
+    owner_of "$target" || exec "$gh" "$@"
+    # git itself matches the owner against the account conditions, outside any
+    # repository so its remotes stay out.
+    owner=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
     account=$(cd / && git -c "remote.gh-target.url=https://github.com/$owner/x" config github.login) ||
         exec "$gh" "$@"
 else

@@ -73,9 +73,10 @@ SECRETS = [
 ]
 # A secret's name up to its value: AWS_SECRET_ACCESS_KEY=, "client_secret": , token = .
 NAMED = (r"(?:password\d*|passwd|secret|token|(?:api|access|secret)[_-]?key(?:[_-]?id)?)"
-         r"\\*[\"']?\]?[ \t]*(?::=|:(?!=)|=(?![=>]+\s))[ \t]*")
-# Not a secret: a type or an empty value, a call, a subscript.
-CODE = (r"(?:(?:str|string|none|null|undefined|true|false)|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
+         r"\\*[\"']?\]?[ \t]*(?::=|:(?![:=])|=(?![=>]+\s))[ \t]*")
+# Not a secret: a type or an empty value, a variable from the environment, a call, a subscript.
+CODE = (r"(?:(?:str|string|number|boolean|bool|int|none|null|undefined|true|false|await|new)|"
+        r"\\*\"\\*\"|''|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
         r"(?:[\s;,.)}\]\"'`\\]|$)")
 ASSIGNED = re.compile(
     rf"(?i)(?P<keep>{NAMED}(?P<quote>\\*[\"'])?)(?(quote)"
@@ -488,7 +489,9 @@ def self_test() -> None:
         "The token expires in an hour, so reset your password.", "トークン（token）と password は別のもの。",
         "token = get_token()", "token := client.Token(ctx)", 'token = os.environ["TOKEN"]', "password: string;",
         "def f(token: str, password: str | None):", "if token == other:", "const f = token => token.trim()",
-        "max_tokens: 500", "tokenizer = load(x)",
+        "max_tokens: 500", "tokenizer = load(x)", "let t = Token::new();", "const token = await getToken();",
+        "token: number;", "token: Option<String>,", "secret: process.env.SECRET,", "password: ${{ secrets.PASSWORD }}",
+        'token = ""', '{"password": "", "user": "me"}',
     ):
         assert redact(plain) == plain, redact(plain)
     os.environ["TZ"] = "Asia/Tokyo"

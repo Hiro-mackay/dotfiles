@@ -76,6 +76,10 @@ home-manager.lib.homeManagerConfiguration {
       home.username = "dev";
       home.homeDirectory = "/home/dev";
       dotfiles.github.login = "other-account";  # options.nix lists the rest
+      dotfiles.git.user = {                     # that account's identity for commits
+        name = "other-account";
+        email = "1234567+other-account@users.noreply.github.com";
+      };
       programs.nix-index.enable = false;        # values set with lib.mkDefault
     }
   ];

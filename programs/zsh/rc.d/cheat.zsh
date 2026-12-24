@@ -195,7 +195,6 @@ SHEET
     pyadd <pkg>    add dependency
     pyin           install/sync deps
     pyrun <cmd>    run command in venv
-    pyshell        activate venv shell
     pyrm           delete .venv
     pyfreeze       export requirements.txt
 

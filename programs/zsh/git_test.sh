@@ -135,6 +135,11 @@ worktree bisecting; g -C ../bisecting bisect start -q HEAD onto~1 >/dev/null 2>&
 g -C ../bisecting checkout -q --detach
 check "gws finds a worktree in a bisect" "$up/bisecting [0]" "$(end "$(run '' 'gws bisecting')")"
 
+# Changes a rebase put aside (--autostash).
+worktree aside; echo mine >../aside/a; g -C ../aside commit -qam aside; echo new >../aside/sub/b
+g -C ../aside rebase -q --autostash onto >/dev/null 2>&1 || true
+has "gwr -f lists what a rebase stashed" $'stashed by the rebase:\nM\tsub/b' "$(run n 'gwr -f aside')"
+
 # A file named HEAD, and a branch without a commit.
 worktree named; echo x >../named/HEAD; g -C ../named add HEAD; g -C ../named commit -qm HEAD
 g -C ../named checkout -q --detach; g -C ../named commit -q --allow-empty -m loose

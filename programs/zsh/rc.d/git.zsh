@@ -446,7 +446,11 @@ _gwt_losses() {
     changes=$(git status --short --ignored) || exit 1
     [ -z "$changes" ] || printf "in %s:\n%s\n" "$displaypath" "$changes"' || return 1
 
-  local git_dir=$(git -C "$target" rev-parse --absolute-git-dir)
+  local git_dir=$(git -C "$target" rev-parse --absolute-git-dir) autostash
+  for autostash in "$git_dir"/rebase-{merge,apply}/autostash(N); do
+    echo "stashed by the rebase:"
+    git -C "$target" stash show --name-status "$(<"$autostash")" || return 1
+  done
   for repo in "$git_dir"/modules/**/objects(N/:h); do
     [[ -f "$repo/HEAD" ]] || continue # git-lfs keeps an objects directory of its own
     commits=$(git --git-dir="$repo" log --oneline HEAD --branches --tags --not --remotes -- &&

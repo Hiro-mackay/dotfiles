@@ -737,4 +737,6 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as e:  # noqa: BLE001
+        if sys.argv[1:] == ["self-test"]:  # CI reads its exit status
+            raise
         print(f"vault-capture: {e}", file=sys.stderr)

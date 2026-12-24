@@ -83,7 +83,7 @@ in
         substituteInPlace $out/skills/poteto-mode/SKILL.md \
           --replace-fail \
             "**Just do it.** Use any MCP tool. Reversible work and external actions (team chat, ticket updates, kicking off evals) proceed without asking." \
-            "**Ask before anything leaves this machine.** Commits, pushes, pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says. Reversible local work proceeds without asking. A session override below covers local work only." \
+            "**Ask before anything except a push leaves this machine.** Commit and push to a working branch without asking. Pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says; a session override below does not lift that. Reversible local work proceeds without asking." \
           --replace-fail \
             "Broken skill mid-task → fix it in its own PR. Don't block. Don't silently work around it." \
             "Broken skill mid-task → report it to the user. Don't silently work around it."

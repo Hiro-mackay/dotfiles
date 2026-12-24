@@ -27,7 +27,8 @@ class Shell(unittest.TestCase):
 
     def tools(self, *names):
         for name in names:
-            (self.bin / name).symlink_to(shutil.which(name))
+            if not (self.bin / name).exists():
+                (self.bin / name).symlink_to(shutil.which(name))
 
     def fake(self, name, body):
         path = self.bin / name
@@ -71,6 +72,28 @@ esac""")
         # sbx before 0.48 lists them under "sandboxes".
         ran, result = self.sbxc(self.dir / "api", {"sandboxes": []})
         self.assertEqual(ran, ["secret", "run"], result.stdout)
+
+
+class Cget(Shell):
+    def cget(self, option, content_type, body):
+        self.tools("cat", "grep", "jq", "mktemp", "rm", "wc")
+        (self.dir / "body").write_text(body)
+        self.fake("curl", f"""while [ $# -gt 0 ]; do
+[ "$1" != -D ] || printf 'HTTP/2 200\r\ncontent-type: {content_type}\r\n\r\n' >"$2"
+shift
+done
+cat {self.dir}/body""")
+        return self.zsh("functions", f"cget {option} https://example.com/x").stdout
+
+    def test_shows_json_with_an_escaped_newline(self):
+        body = json.dumps({"body": "line 1\nline 2"})
+        headers, _, shown = self.cget("-i", "application/json", body).partition("{")
+        self.assertIn("HTTP/2 200", headers)
+        self.assertEqual(json.loads("{" + shown), json.loads(body))
+
+    def test_shows_only_the_body(self):
+        self.assertEqual(self.cget("-b", "application/json", '{"a": 1}'), '{\n  "a": 1\n}\n')
+        self.assertEqual(self.cget("-b", "text/plain", "a\\tb"), "a\\tb\n")
 
 
 if __name__ == "__main__":

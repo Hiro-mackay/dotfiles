@@ -117,8 +117,8 @@ jobs:
           # bash as the login shell gets the same PATH and variables.
           bash -lc 'command -v claude codex mise && test -n "$DOTFILES_DIR"'
           # This repo runs its pre-commit hook (matched by remote URL), which takes only
-          # GitHub noreply addresses.
-          test "$(git -C "$HOME/.dotfiles" config core.hooksPath)" = programs/git/hooks
+          # GitHub noreply addresses. From the store, not from the checked-out branch.
+          git -C "$HOME/.dotfiles" config core.hooksPath | grep -q '^/nix/store/'
           # gh owns its config.yml (it writes it on login); the switch sets values in it.
           test -f "$HOME/.config/gh/config.yml" && test ! -L "$HOME/.config/gh/config.yml"
           test "$(gh config get git_protocol)" = https

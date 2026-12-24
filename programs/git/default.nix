@@ -112,12 +112,13 @@ in
       { path = "~/.gitconfig.accounts"; }
     ]
     ++ accountIncludes
-    # This public repo, wherever it is cloned: run its pre-commit hook.
+    # This public repo, wherever it is cloned: run its pre-commit hook. From the store: a
+    # relative path would run whatever hooks the checked-out branch brings.
     ++
       map
         (url: {
           condition = "hasconfig:remote.*.url:${url}";
-          contents.core.hooksPath = "programs/git/hooks";
+          contents.core.hooksPath = "${./hooks}";
         })
         [
           "https://github.com/${repoOwner}/dotfiles*"

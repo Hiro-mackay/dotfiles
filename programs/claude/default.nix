@@ -12,7 +12,7 @@
 }:
 let
   skills = ../agents/skills;
-  guardrails = import ../agents/guardrails.nix;
+  guardrails = import ../agents/guardrails.nix { inherit config lib; };
   settings = builtins.fromJSON (builtins.readFile ./settings.json);
   claude = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
 
@@ -83,7 +83,7 @@ in
         substituteInPlace $out/skills/poteto-mode/SKILL.md \
           --replace-fail \
             "**Just do it.** Use any MCP tool. Reversible work and external actions (team chat, ticket updates, kicking off evals) proceed without asking." \
-            "**Ask before anything leaves this machine.** Commits, pushes, pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says. Reversible local work proceeds without asking. A session override below covers local work only." \
+            "**Ask before anything except a push leaves this machine.** Commit and push to a working branch without asking. Force pushes, pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says; a session override below does not lift that. Reversible local work proceeds without asking." \
           --replace-fail \
             "Broken skill mid-task → fix it in its own PR. Don't block. Don't silently work around it." \
             "Broken skill mid-task → report it to the user. Don't silently work around it."
@@ -93,7 +93,25 @@ in
             "Invoked only when the user asked for a pull request in this session." \
           --replace-fail \
             "**Readiness.** Open every PR ready, never as a draft. A built-in PR tool can default to draft, so set \`draft: false\` on every creation call through it. With Origin, pass \`--status open\`. With \`gh\`, omit \`--draft\`. If a PR still opens as a draft, mark it ready through the PR tool, or run \`origin pr ready <number>\` or \`gh pr ready <number>\` according to the resolved forge." \
-            "**Readiness.** Open every PR as a draft (\`gh pr create --draft\`). Only the user marks a PR ready: hand them the \`gh pr ready <number>\` command to paste."
+            "**Readiness.** Open every PR as a draft (\`gh pr create --draft\`). Only the user marks a PR ready: hand them the \`gh pr ready <number>\` command to paste." \
+          --replace-fail \
+            "create, edit, retarget, and mark ready through it, never through a forge CLI." \
+            "create, edit, and retarget through it, never through a forge CLI." \
+          --replace-fail \
+            "create a child with \`origin pr create --status open --base <parent-branch>\` or \`gh pr create --base <parent-branch>\`" \
+            "create a child as a draft with \`origin pr create --base <parent-branch>\` or \`gh pr create --draft --base <parent-branch>\`"
+        substituteInPlace $out/skills/poteto-mode/playbooks/multi-phase-plan.md \
+          --replace-fail \
+            "Open the PR ready, never draft, per **Opening a PR**." \
+            "Open the PR as a draft, per **Opening a PR**." \
+          --replace-fail \
+            "\`origin pr create --status open --base <base-branch>\` or \`gh pr create --base <base-branch>\`" \
+            "\`origin pr create --base <base-branch>\` or \`gh pr create --draft --base <base-branch>\`"
+        # Its status line for a draft tells the agent to mark the PR ready.
+        substituteInPlace $out/skills/poteto-mode/scripts/watch-pr/render.ts \
+          --replace-fail \
+            "mark the PR ready for review before waiting for the merge queue" \
+            "report that the PR is a draft; only the user marks it ready"
         substituteInPlace $out/skills/babysit/SKILL.md \
           --replace-fail \
             "- \`gh pr ready\` only when all checks are green and no unresolved review comments remain." \
@@ -161,18 +179,6 @@ in
               {
                 type = "command";
                 command = "${potetoReminder}";
-              }
-            ];
-          }
-        ];
-        # The agent never opens a PR for review; see pr-draft-guard.py.
-        PreToolUse = [
-          {
-            matcher = "Bash";
-            hooks = [
-              {
-                type = "command";
-                command = "${pkgs.python3}/bin/python3 -I ${./pr-draft-guard.py}";
               }
             ];
           }

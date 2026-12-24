@@ -158,6 +158,7 @@ check "GH_REPO over the current repository" "as other-me" "$(cd "$T/r/own" && GH
 check "GH_REPO in a gh repo command with -R" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw repo read-file docs/a.md)"
 check "GH_REPO ignored by gh repo view" "as Hiro-mackay" "$(cd "$T/r/own" && GH_REPO=acme/x ghw repo view)"
 check "GH_REPO in gh api" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw api repos/{owner}/{repo})"
+check "GH_REPO in an alias" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw co 5)"
 check "GH_REPO ignored by gh gist" "as Hiro-mackay" "$(cd "$T/r/own" && GH_REPO=acme/x ghw gist create a.txt)"
 check "GH_REPO ignored by gh ssh-key" "as other-me" "$(cd "$T/r/other" && GH_REPO=me/o ghw ssh-key add k.pub)"
 check "GH_REPO ignored by gh auth token" token-Hiro-mackay "$(cd "$T/r/own" && GH_REPO=acme/x ghw auth token)"

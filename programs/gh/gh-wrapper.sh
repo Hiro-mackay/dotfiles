@@ -45,8 +45,8 @@ for a in "$@"; do
     esac
     prev=$a
 done
-# As in gh, GH_REPO stands in for -R, only in commands that act on a repository: not in
-# `gh gist create` or `gh ssh-key add`, which belong to the account itself.
+# As in gh, GH_REPO stands in for -R, also in aliases (`gh co`) and extensions, but not in
+# commands that belong to the account itself, such as `gh gist create`.
 case "${1:-}:${2:-}" in
 repo:autolink | repo:deploy-key | repo:read-dir | repo:read-file | repo:rename) target=${target:-${GH_REPO:-}} ;;
 repo:*)
@@ -62,8 +62,9 @@ repo:*)
         owner_of "$a" && target=$a && break
     done
     ;;
-api:* | agent-task:* | browse:* | cache:* | discussion:* | issue:* | label:* | pr:* | release:* | ruleset:* | \
-    run:* | secret:* | variable:* | workflow:*) target=${target:-${GH_REPO:-}} ;;
+auth:* | gist:* | ssh-key:* | gpg-key:* | org:* | search:* | status:* | project:* | codespace:* | cs:* | \
+    extension:* | extensions:* | ext:*) ;;
+*) target=${target:-${GH_REPO:-}} ;;
 esac
 
 if [ -n "$target" ]; then

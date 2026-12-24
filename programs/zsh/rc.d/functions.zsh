@@ -15,9 +15,10 @@ killport() {
     echo "Usage: killport <port>"
     return 1
   fi
-  local pids=$(lsof -t -i:"$1")
-  if [[ -z "$pids" ]]; then
-    echo "No process found on port $1"
+  # Listeners only: without the state, lsof also lists the clients connected to the port.
+  local -a pids=($(lsof -t -iTCP:"$1" -sTCP:LISTEN))
+  if (( ! $#pids )); then
+    echo "No process listening on port $1"
     return 1
   fi
   kill $pids && echo "Killed processes on port $1: $pids"

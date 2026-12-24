@@ -1,6 +1,6 @@
 """Behavior of the functions and aliases in programs/zsh/rc.d, with fake commands where the
-real ones would reach out or change the machine. Needs python3, zsh, jq, fzf and git;
-changes nothing outside a temporary directory.
+real ones would reach out or change the machine. Needs python3, zsh, jq, fzf, git and
+lsof; changes nothing outside a temporary directory.
 
   python3 programs/zsh/rc_test.py
 """
@@ -11,8 +11,10 @@ import os
 import pty
 import select
 import shutil
+import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -136,6 +138,32 @@ esac""")
         self.fake("python3", 'echo "$1"')
         shown = self.zsh("aliases", "setopt aliases; eval vsync").stdout
         self.assertEqual(shown, f"{self.root}/github.com/Hiro-mackay/vault/.claude/scripts/sync.py\n")
+
+
+class Killport(Shell):
+    def child(self, code, *args):
+        """A Python process running code, once it has printed a line, which is returned too"""
+        process = subprocess.Popen([sys.executable, "-c", code, *args], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process, process.stdout.readline().strip()
+
+    def test_kills_every_listener_but_no_client(self):
+        self.tools("lsof")
+        listen = """import socket, sys, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(); print(s.getsockname()[1], flush=True); time.sleep(60)"""
+        connect = """import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1]))); print(flush=True); time.sleep(60)"""
+        first, port = self.child(listen, "0")
+        client, _ = self.child(connect, port)
+        second, _ = self.child(listen, port)
+        result = self.zsh("functions", f"killport {port}")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual([first.wait(5), second.wait(5)], [-signal.SIGTERM] * 2)
+        time.sleep(0.2)
+        self.assertIsNone(client.poll())
 
 
 if __name__ == "__main__":

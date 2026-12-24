@@ -335,11 +335,17 @@ _gwt_open() {
 
   cd "$worktree_path"
 
-  local env_files
-  env_files=$(cd "$main_path" && find . -name '.env*' ! -name '*.sample' ! -name '*.example' -type f 2>/dev/null)
-  if [[ -n "$env_files" ]]; then
-    echo "$env_files" | rsync -a --files-from=- "$main_path/" "./" 2>/dev/null
-    echo "Copied .env files from main worktree"
+  local -a env_files tracked
+  env_files=(${(f)"$(cd "$main_path" && find . -name '.env*' ! -name '*.sample' ! -name '*.example' -type f 2>/dev/null)"})
+  # A tracked file is already here, in the branch's own version.
+  tracked=(./${(0)^"$(git ls-files -z)"})
+  env_files=(${env_files:|tracked})
+  if (( $#env_files )); then
+    if print -rl -- $env_files | rsync -a --files-from=- "$main_path/" "./"; then
+      echo "Copied .env files from main worktree"
+    else
+      echo "error: could not copy the .env files from $main_path" >&2
+    fi
   fi
 
   printf '%s\nMoved to: %s\nBranch: %s\n%s\n' \

@@ -134,4 +134,23 @@ has "gwr -f lists the commit after a deinit too" 'only here' "$(run n 'gwr -f su
 run y 'gwr -f subs' >/dev/null
 check "gwr -f removes a worktree with submodules" '' "$(left subs)"
 
+# A new worktree gets the .env files git does not track, and only those.
+new
+mkdir 'my app'
+echo 'main' | tee .env.shared >'my app/.env.test'
+g add . && g commit -qm env
+g switch -q -c other; echo 'other' | tee .env.shared >'my app/.env.test'; g commit -qam other; g switch -q main
+echo '.env' >.git/info/exclude
+echo 'made up' | tee .env >'my app/.env'
+out=$(run '' 'gws other')
+has "gws copies .env files" 'Copied .env files' "$out"
+check "gws copies untracked .env files" 'made up,made up' "$(cat ../repo_other/.env),$(cat '../repo_other/my app/.env')"
+check "gws keeps the branch's tracked ones" 'other,other' "$(cat ../repo_other/.env.shared),$(cat '../repo_other/my app/.env.test')"
+rm "$T/bin/rsync"; printf '#!/bin/sh\ncat >/dev/null; exit 23\n' >"$T/bin/rsync"; chmod +x "$T/bin/rsync"
+out=$(run '' 'gwa feat/failed main')
+check "gwa does not claim a copy that failed" '' "$(echo "$out" | grep Copied || true)"
+has "gwa says the copy failed" 'could not copy the .env files' "$out"
+rm .env 'my app/.env'
+check "gwa says nothing without files to copy" '' "$(run '' 'gwa feat/none main' | grep '\.env' || true)"
+
 [ "$fails" = 0 ] || { echo "$fails failed" && exit 1; }

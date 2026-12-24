@@ -29,6 +29,11 @@ alias cx="codex"
 alias cxconf="cd $DOTFILES_DIR/programs/codex"
 
 # -----------------
+#  lazygit
+# -----------------
+alias lg="lazygit"
+
+# -----------------
 #  zsh config
 # -----------------
 alias sozsh="source $ZDOTDIR/.zshrc"

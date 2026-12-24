@@ -112,7 +112,7 @@ SHEET
     ^foo        prefix ("^src" -> starts with "src")
     foo$        suffix (".tsx$" -> ends with ".tsx")
 
-  NON-WARP TERMINALS ONLY (Warp has its own keybindings)
+  AT THE PROMPT
     Ctrl+R    search history
     Ctrl+T    find file -> insert path
     Alt+C     cd into directory

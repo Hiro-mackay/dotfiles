@@ -17,7 +17,6 @@ let
     "docker"
     "functions"
     "git"
-    "plugins"
   ]
   ++ lib.optionals isDarwin [
     "darwin"
@@ -117,10 +116,8 @@ in
     config.global.log_filter = "^$";
   };
 
-  # Shell integration is loaded by rc.d/plugins.zsh, which skips it inside Warp.
   programs.fzf = {
     enable = true;
-    enableZshIntegration = false;
     defaultCommand = "fd --type f --hidden --exclude .git";
     defaultOptions = [
       "--height=40%"
@@ -136,10 +133,7 @@ in
     fileWidget.options = [ "--preview 'bat --color=always --style=numbers --line-range=:300 {}'" ];
     changeDirWidget.options = [ "--preview 'eza --tree --level=2 --icons {}'" ];
   };
-  programs.starship = {
-    enable = true;
-    enableZshIntegration = false;
-  };
+  programs.starship.enable = true;
   # A plain file rather than programs.starship.settings, so it reads as starship's own docs.
   xdg.configFile."starship.toml".source = ./starship.toml;
 }

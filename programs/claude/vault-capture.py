@@ -76,7 +76,7 @@ NAMED = (r"(?:password\d*|passwd|secret|token|(?:api|access|secret)[_-]?key(?:[_
          r"\\*[\"']?\]?[ \t]*(?::=|:(?![:=])|=(?![=>]+\s))[ \t]*")
 # Not a secret: a type or an empty value, a variable from the environment, a call, a subscript.
 CODE = (r"(?:(?:str|string|number|boolean|bool|int|none|null|undefined|true|false|await|new)|"
-        r"\\*\"\\*\"|''|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
+        r"(?:\\*\"\\*\"|'')(?![\"'])|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
         r"(?:[\s;,.)}\]\"'`\\]|$)")
 ASSIGNED = re.compile(
     rf"(?i)(?P<keep>{NAMED}(?P<quote>\\*[\"'])?)(?(quote)"
@@ -479,7 +479,7 @@ def self_test() -> None:
         "CLIENT_SECRET: <fake>", "token = <fake>", 'token = "<fake>"', "password=<fake>を使う",
         '{"password": "<fake one>", "client_secret":"<fake>", "user": "me"}', r'{\"password\": \"<fake>\", \"x\": 1}',
         'config["api_key"] = "<fake>"', "Authorization: Basic <ZmFrZQ==>", '{"Authorization": "Basic <ZmFrZQ==>"}',
-        r"password='<fa'\''ke'> next",
+        r"password='<fa'\''ke'> next", 'password = <"""fake""">', "password: <'''fake'''>",
     ):
         shown = redact(re.sub("[<>]", "", secret))
         assert shown == re.sub("<.*?>", "[REDACTED]", secret), shown

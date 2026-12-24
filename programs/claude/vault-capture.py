@@ -76,7 +76,7 @@ NAMED = (r"(?:password\d*|passwd|secret|token|(?:api|access|secret)[_-]?key(?:[_
          r"\\*[\"']?\]?[ \t]*(?::=|:(?![:=])|=(?![=>]+\s))[ \t]*")
 # Not a secret: a type or an empty value, a variable from the environment, a call, a subscript.
 CODE = (r"(?:(?:str|string|number|boolean|bool|int|none|null|undefined|true|false|await|new)|"
-        r"(?:\\*\"\\*\"|'')(?![\"'])|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
+        r"(?:\\*\"\\*\"|'')(?!\\*[\"'])|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
         r"(?:[\s;,.)}\]\"'`\\]|$)")
 ASSIGNED = re.compile(
     rf"(?i)(?P<keep>{NAMED}(?P<quote>\\*[\"'])?)(?(quote)"
@@ -479,7 +479,7 @@ def self_test() -> None:
         "CLIENT_SECRET: <fake>", "token = <fake>", 'token = "<fake>"', "password=<fake>を使う",
         '{"password": "<fake one>", "client_secret":"<fake>", "user": "me"}', r'{\"password\": \"<fake>\", \"x\": 1}',
         'config["api_key"] = "<fake>"', "Authorization: Basic <ZmFrZQ==>", '{"Authorization": "Basic <ZmFrZQ==>"}',
-        r"password='<fa'\''ke'> next", 'password = <"""fake""">', "password: <'''fake'''>",
+        r"password='<fa'\''ke'> next", 'password = <"""fake""">', r'"password = <\"\"\"fake\"\"\"">', "password: <'''fake'''>",
     ):
         shown = redact(re.sub("[<>]", "", secret))
         assert shown == re.sub("<.*?>", "[REDACTED]", secret), shown
@@ -491,7 +491,7 @@ def self_test() -> None:
         "def f(token: str, password: str | None):", "if token == other:", "const f = token => token.trim()",
         "max_tokens: 500", "tokenizer = load(x)", "let t = Token::new();", "const token = await getToken();",
         "token: number;", "token: Option<String>,", "secret: process.env.SECRET,", "password: ${{ secrets.PASSWORD }}",
-        'token = ""', '{"password": "", "user": "me"}',
+        'token = ""', r'{\"password\": \"\", \"x\": 1}', '{"password": "", "user": "me"}',
     ):
         assert redact(plain) == plain, redact(plain)
     os.environ["TZ"] = "Asia/Tokyo"

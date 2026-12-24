@@ -60,8 +60,9 @@ that one with 'sbx rm $name' and run sbxc again."
 # Start a Remote Control session in the current dir for lid-closed mobile
 # use: keep the Mac awake (lid closed too) and pause Power Nap for the
 # session. Low Power Mode is left to the global "on battery" setting. Both
-# are restored on exit (incl. Ctrl-C / kill, but not a hard power loss), so
-# verify when idle with:
+# are restored within seconds of claude's end, whatever ends it (Ctrl-C, kill,
+# the terminal closing), but not after a hard power loss, so verify when idle
+# with:
 #   pmset -g | grep -i sleep   # SleepDisabled should be 0
 #
 # SECURITY: --dangerously-skip-permissions bypasses every approval prompt
@@ -69,10 +70,20 @@ that one with 'sbx rm $name' and run sbxc again."
 # with full, unattended permissions. Launch ccgo only from a trusted working
 # directory -- never anywhere a destructive command (rm -rf, etc.) or a prompt
 # injection could do real damage without anyone watching.
-ccgo() {
-  setopt local_options local_traps   # the INT/TERM traps end with the function
-  trap 'sudo pmset -a disablesleep 0; sudo pmset -b powernap 1' EXIT INT TERM
-  sudo pmset -a disablesleep 1   # stay awake lid-closed
-  sudo pmset -b powernap 0       # no background wake during the session
-  claude --remote-control "${PWD:t}" --dangerously-skip-permissions
-}
+ccgo() (
+  zmodload zsh/system
+  # A root process left behind restores the settings once claude, which takes over this
+  # subshell's process, is gone. By then the terminal may be closed or sudo want the
+  # password again.
+  sudo sh -c '
+    trap "" HUP INT TERM
+    pmset -a disablesleep 1   # stay awake lid-closed
+    pmset -b powernap 0       # no background wake during the session
+    (
+      while kill -0 "$1"; do sleep 2; done
+      pmset -a disablesleep 0
+      pmset -b powernap 1
+    ) </dev/null >/dev/null 2>&1 &
+  ' sh $sysparams[pid] || exit
+  exec claude --remote-control "${PWD:t}" --dangerously-skip-permissions
+)

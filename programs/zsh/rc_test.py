@@ -166,5 +166,54 @@ s = socket.create_connection(("127.0.0.1", int(sys.argv[1]))); print(flush=True)
         self.assertIsNone(client.poll())
 
 
+class Ccgo(Shell):
+    AWAKE = ["-a disablesleep 1", "-b powernap 0"]
+    RESTORED = ["-a disablesleep 0", "-b powernap 1"]
+
+    def setUp(self):
+        super().setUp()
+        self.tools("cat", "sleep")
+        # Nobody types a password once claude runs, and by its end sudo asks for it again.
+        self.fake("sudo", f'[ ! -e {self.dir}/started ] && exec "$@"')
+        self.fake("pmset", f'echo "$*" >>{self.dir}/pmset')
+
+    def settings(self, count):
+        """What pmset was told, once it is count lines or 10 seconds are over"""
+        log, end = self.dir / "pmset", time.monotonic() + 10
+        while time.monotonic() < end:
+            lines = log.read_text().splitlines() if log.exists() else []
+            if len(lines) >= count:
+                break
+            time.sleep(0.1)
+        return lines
+
+    def test_restores_when_claude_ends(self):
+        self.fake("claude", f": >{self.dir}/started\ncat {self.dir}/pmset >{self.dir}/during")
+        self.zsh("darwin", "ccgo")
+        self.assertEqual((self.dir / "during").read_text().splitlines(), self.AWAKE)
+        self.assertEqual(self.settings(4), self.AWAKE + self.RESTORED)
+
+    def test_restores_when_the_terminal_closes(self):
+        self.fake("claude", f": >{self.dir}/started\nexec sleep 60")
+        pid, tty = pty.fork()
+        if not pid:
+            os.execve(self.bin / "zsh", ["zsh", "-fi"], self.env)
+        os.write(tty, f"source {RC}/darwin.zsh; ccgo\n".encode())
+        end = time.monotonic() + 10
+        while not (self.dir / "started").exists() and time.monotonic() < end:
+            if select.select([tty], [], [], 0.1)[0]:
+                os.read(tty, 65536)
+        self.assertEqual(self.settings(2), self.AWAKE)
+        os.close(tty)
+        os.waitpid(pid, 0)
+        self.assertEqual(self.settings(4), self.AWAKE + self.RESTORED)
+
+    def test_does_not_start_without_the_password(self):
+        self.fake("sudo", "exit 1")
+        self.fake("claude", f": >{self.dir}/started")
+        self.assertNotEqual(self.zsh("darwin", "ccgo").returncode, 0)
+        self.assertFalse((self.dir / "started").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

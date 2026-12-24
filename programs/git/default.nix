@@ -46,7 +46,7 @@ let
         )
     ) github.accounts
   );
-  # This repository's owner, for its pre-commit hook below (not the base account).
+  # This repository's owner, for its commit hooks below (not the base account).
   repoOwner = "Hiro-mackay";
   # git's credential helper for github.com: the token of the account in
   # credential.username, which ~/.gitconfig.<owner> sets for its owners' repositories.
@@ -112,7 +112,7 @@ in
       { path = "~/.gitconfig.accounts"; }
     ]
     ++ accountIncludes
-    # This public repo, wherever it is cloned: run its pre-commit hook. From the store: a
+    # This public repo, wherever it is cloned: run its commit hooks. From the store: a
     # relative path would run whatever hooks the checked-out branch brings.
     ++
       map
@@ -126,8 +126,6 @@ in
           "ssh://git@github.com/${repoOwner}/dotfiles*"
         ];
   };
-
-  home.packages = [ pkgs.git-secrets ];
 
   # Created only when missing, so edits survive later switches.
   home.activation.gitconfigAccounts = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

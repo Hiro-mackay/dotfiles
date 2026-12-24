@@ -10,8 +10,10 @@
 # [includeIf "hasconfig:remote.*.url:git@github.com:<owner>/**"]
 # 	path = ~/.gitconfig.<owner>
 
-# Strings the dotfiles repo must never contain (its pre-commit hook rejects them),
-# e.g. another account's email domain or a name that must stay private:
+# Strings the dotfiles repo must never contain, e.g. another account's email domain or a
+# name that must stay private. Its hooks refuse a commit with one in an added line, a file
+# name or the message. Each is an extended regular expression (grep -E), case-sensitive,
+# and matches inside longer words too:
 #
 # [secrets]
 # 	patterns = <name>

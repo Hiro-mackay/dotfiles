@@ -116,8 +116,8 @@ jobs:
           grep -q '"/nix/store/[^"]*-codebase-memory-mcp-[^"]*/bin/codebase-memory-mcp"' "$HOME/.codex/config.toml"
           # bash as the login shell gets the same PATH and variables.
           bash -lc 'command -v claude codex mise && test -n "$DOTFILES_DIR"'
-          # This repo runs its pre-commit hook (matched by remote URL), which takes only
-          # GitHub noreply addresses. From the store, not from the checked-out branch.
+          # This repo runs its commit hooks (matched by remote URL), which take only GitHub
+          # noreply addresses. From the store, not from the checked-out branch.
           git -C "$HOME/.dotfiles" config core.hooksPath | grep -q '^/nix/store/'
           # gh owns its config.yml (it writes it on login); the switch sets values in it.
           test -f "$HOME/.config/gh/config.yml" && test ! -L "$HOME/.config/gh/config.yml"
@@ -128,6 +128,7 @@ jobs:
           test ! -e "$HOME/.gitconfig"
           if git -C "$HOME/.dotfiles" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m t; then exit 1; fi
           git -C "$HOME/.dotfiles" -c user.name=t -c user.email=t@users.noreply.github.com commit -q --allow-empty -m t
+          sh "$HOME/.dotfiles/programs/git/test.sh" "$(git -C "$HOME/.dotfiles" config core.hooksPath)"
           # Both agents get the guardrails from programs/agents/guardrails.nix.
           jq -e '.permissions.deny | index("Bash(sudo:*)") and index("Read(~/.ssh/**)")' "$HOME/.claude/settings.json"
           codex execpolicy check --rules "$HOME/.codex/rules/guardrails.rules" sudo true | jq -e '.decision == "forbidden"'
@@ -143,7 +144,7 @@ jobs:
             set -e
             for c in gwi gws z g mkcd cheat lg ubuntu dexec; do whence -w $c; done
             for c in op jc sbxc ccgo; do if whence $c >/dev/null; then exit 1; fi; done
-            command -v claude codex mise comma git-secrets
+            command -v claude codex mise comma
             codebase-memory-mcp --version
             [[ "export AWS_SECRET_ACCESS_KEY=x" == ${~HISTORY_IGNORE} ]]
             [[ "ls -la" != ${~HISTORY_IGNORE} ]]

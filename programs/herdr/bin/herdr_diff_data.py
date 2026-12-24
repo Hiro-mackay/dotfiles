@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-# Generated API clients (kingston-static): listed last and marked, and left out of one total.
+# Generated API clients: listed last and marked, and left out of one total.
 GENERATED = "src/clients/"
 # The " old ⋮ new │" gutter delta --line-numbers puts at the start of each line.
 DELTA_NUMBERS = re.compile(r"\s*(\d*)\s*⋮\s*(\d*)\s*│")

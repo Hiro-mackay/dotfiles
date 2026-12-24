@@ -20,7 +20,7 @@ alias howlong='fc -lDt "%Y-%m-%d %H:%M:%S" -1'
 # -----------------
 alias ccode="claude --permission-mode auto"
 alias ccconf="cd $DOTFILES_DIR/programs/claude"
-alias vsync="python3 ~/Repository/github.com/Hiro-mackay/vault/.claude/scripts/sync.py"
+alias vsync='python3 "$(ghq root)/github.com/Hiro-mackay/vault/.claude/scripts/sync.py"'
 
 # -----------------
 #  Codex
@@ -44,7 +44,8 @@ alias mackay='cd "$(ghq root)/github.com/Hiro-mackay"'
 g() {
   local root repo
   root=$(ghq root) || return
-  repo=$(ghq list | fzf --preview "git -C \"${root}/{}\" log --oneline -10 2>/dev/null") || return
+  # fzf puts quotes of its own around {}, so it stays outside any here.
+  repo=$(ghq list | fzf --preview "git -C ${(qq)root}/{} log --oneline -10 2>/dev/null") || return
   cd "${root}/${repo}"
 }
 alias dotconf="cd $XDG_CONFIG_HOME"

@@ -1,14 +1,21 @@
 """Behavior of the functions and aliases in programs/zsh/rc.d, with fake commands where the
-real ones would reach out or change the machine. Needs python3, zsh and jq; changes nothing
-outside a temporary directory.
+real ones would reach out or change the machine. Needs python3, zsh, jq, fzf and git;
+changes nothing outside a temporary directory.
 
   python3 programs/zsh/rc_test.py
 """
 
+import fcntl
 import json
+import os
+import pty
+import select
 import shutil
+import struct
 import subprocess
 import tempfile
+import termios
+import time
 import unittest
 from pathlib import Path
 
@@ -94,6 +101,41 @@ cat {self.dir}/body""")
     def test_shows_only_the_body(self):
         self.assertEqual(self.cget("-b", "application/json", '{"a": 1}'), '{\n  "a": 1\n}\n')
         self.assertEqual(self.cget("-b", "text/plain", "a\\tb"), "a\\tb\n")
+
+
+class Repositories(Shell):
+    def setUp(self):
+        super().setUp()
+        self.root = self.dir / "my src"
+        self.fake("ghq", f"""case $1 in
+root) echo '{self.root}' ;;
+list) echo github.com/me/app ;;
+esac""")
+
+    def test_g_previews_the_log(self):
+        self.tools("fzf", "git")
+        app = self.root / "github.com/me/app"
+        git = ["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", str(app)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "MARKER"], check=True)
+        self.env["SHELL"] = shutil.which("sh")
+        pid, tty = pty.fork()
+        if not pid:
+            os.execve(self.bin / "zsh", ["zsh", "-fc", f"source {RC}/aliases.zsh; g"], self.env)
+        fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+        screen, end = b"", time.monotonic() + 5
+        while b"MARKER" not in screen and time.monotonic() < end:
+            if select.select([tty], [], [], 0.1)[0]:
+                screen += os.read(tty, 65536)
+        os.write(tty, b"\x1b")
+        os.waitpid(pid, 0)
+        os.close(tty)
+        self.assertIn(b"MARKER", screen)
+
+    def test_vsync_finds_the_vault_under_ghqs_root(self):
+        self.fake("python3", 'echo "$1"')
+        shown = self.zsh("aliases", "setopt aliases; eval vsync").stdout
+        self.assertEqual(shown, f"{self.root}/github.com/Hiro-mackay/vault/.claude/scripts/sync.py\n")
 
 
 if __name__ == "__main__":

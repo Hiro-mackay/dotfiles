@@ -47,7 +47,7 @@ jobs:
       # herdr's scripts, with a fake herdr and claude.
       - run: python3 programs/herdr/bin_test.py
       # The shell functions, with fakes for what reaches out. The runner may lack zsh.
-      - run: nix shell --inputs-from . nixpkgs#zsh nixpkgs#jq -c python3 programs/zsh/rc_test.py
+      - run: nix shell --inputs-from . nixpkgs#zsh nixpkgs#jq nixpkgs#fzf -c python3 programs/zsh/rc_test.py
 
   darwin:
     # The macOS configuration, without a Mac. check evaluates it; this asks the binary

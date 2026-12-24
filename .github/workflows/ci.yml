@@ -44,7 +44,7 @@ jobs:
       - run: nix fmt -- --ci
       # dotup's terminal behavior (prompts, Ctrl-C, what nh is given), with fake tools.
       - run: python3 nix/dotup_test.py
-      # Files the agents may not read, on machines that keep their logins elsewhere too.
+      # The agents' deny lists: machines that keep the logins elsewhere, and the phone's copy.
       - run: sh programs/agents/guardrails_test.sh
 
   darwin:

@@ -1,6 +1,7 @@
 # What Claude Code and Codex must not do, in one list for both: commands they must not
 # run, and files (relative to home) they must not read. programs/claude turns it into
 # permissions.deny; programs/codex into execpolicy rules and a permission profile.
+# The phone has no Nix: copy a change to programs/termux/claude-settings.json (CI compares).
 { config, lib }:
 let
   home = config.home.homeDirectory;

@@ -1,6 +1,6 @@
 #!/bin/sh
-# The files each agent may not read, from the evaluated configuration. Needs nix and jq;
-# builds and changes nothing.
+# What each agent is denied, from the evaluated configuration, and the phone's copy of it.
+# Needs nix and jq; builds and changes nothing.
 #
 #   sh programs/agents/guardrails_test.sh
 set -eu
@@ -32,5 +32,11 @@ for login in .claude/.credentials.json .config/claude/.credentials.json .codex/a
     check "Claude Code may not read ~/$login" "$moved" ".claude | index(\"Read(~/$login)\")"
     check "Codex may not read ~/$login" "$moved" ".home as \$home | .codex[\$home + \"/$login\"] == \"deny\""
 done
+
+# Nix does not run on the phone, so its settings carry a copy of the list.
+deny=$(nix eval --impure --json .#homeConfigurations.x86_64-linux.config.programs.claude-code.settings.permissions.deny)
+phone=programs/termux/claude-settings.json
+drift=$(jq -c --argjson deny "$deny" '(.permissions.deny // []) | {missing: ($deny - .), extra: (. - $deny)}' "$phone")
+check "$phone denies the same: $drift" "$drift" '. == {missing: [], extra: []}'
 
 [ "$fails" = 0 ]

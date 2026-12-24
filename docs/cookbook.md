@@ -94,8 +94,8 @@ that other flake: this repository is public.
 ## Sandboxes
 
 `sbxc` runs Claude in an `sbx` sandbox named after the current directory and hands it
-the GitHub token of the account this repository uses. Set `$SBX_TEMPLATE` to pass a
-template.
+the GitHub token of the account this repository uses. It stops if that name belongs to
+another directory's sandbox. Set `$SBX_TEMPLATE` to pass a template.
 
 ## Vault
 

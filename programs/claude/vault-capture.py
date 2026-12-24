@@ -66,19 +66,31 @@ SECRETS = [
         r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)",
         r"(?i)(?<=bearer )[A-Za-z0-9._~+/=-]{16,}",
+        r"(?i)(?:(?<=authorization: basic )|(?<=authorization[\"']: [\"']basic )|(?<=authorization[\"']:[\"']basic ))[A-Za-z0-9+/=_-]+",
         r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)",
-        r"(?i)(?<=password=)\S+|(?<=password2=)\S+|(?<=passwd=)\S+|(?<=secret=)\S+|(?<=token=)\S+|(?<=api_key=)\S+",
-        r"(?i)(?<=password = )\S+|(?<=password2 = )\S+|(?<=access_key_id = )\S+|(?<=secret_access_key = )\S+",
         r"^[`\"']?[a-z]{4} [a-z]{4} [a-z]{4} [a-z]{4}[`\"']?\s*$",
     )
 ]
+# A secret's name up to its value: AWS_SECRET_ACCESS_KEY=, "client_secret": , token = .
+NAMED = (r"(?:password\d*|passwd|secret|token|(?:api|access|secret)[_-]?key(?:[_-]?id)?)"
+         r"\\*[\"']?\]?[ \t]*(?::=|:(?!=)|=(?![=>]+\s))[ \t]*")
+# Not a secret: a type or an empty value, a call, a subscript.
+CODE = (r"(?:(?:str|string|none|null|undefined|true|false)|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
+        r"(?:[\s;,.)}\]\"'`\\]|$)")
+ASSIGNED = re.compile(
+    rf"(?i)(?P<keep>{NAMED}(?P<quote>\\*[\"'])?)(?(quote)"
+    # up to the closing quote, and past it when the shell word goes on ('a'\''b')
+    rf"(?:(?!(?P=quote))(?:\\.|[^\\\n]))+(?:(?P=quote)(?:(?!{NAMED})[^\s,;)}}\]])+)?|"
+    # up to a space, Japanese text or the next secret's name
+    rf"(?!{CODE})(?:(?!{NAMED})[^\s\u3000-\u9fff\uff00-\uffef])+)"
+)
 DENIED = ("has been denied", "doesn't want to proceed", "The user doesn't want")
 
 
 def redact(text: str) -> str:
     for r in SECRETS:
         text = r.sub("[REDACTED]", text)
-    return text
+    return ASSIGNED.sub(r"\g<keep>[REDACTED]", text)
 
 
 def shorten(text: str) -> str:
@@ -461,6 +473,24 @@ def self_test() -> None:
     assert redact(conf) == ("[r]\npassword = [REDACTED]\npassword2 = [REDACTED]\naccess_key_id = [REDACTED]\n"
                             "secret_access_key = [REDACTED]\nendpoint = https://e\n")
     assert redact("password=a1 password2=b2") == "password=[REDACTED] password2=[REDACTED]"
+    for secret in (
+        "AWS_SECRET_ACCESS_KEY=<fake>", "SECRET_KEY=<fake>", "aws_session_token = <fake>", "password: <fake>",
+        "CLIENT_SECRET: <fake>", "token = <fake>", 'token = "<fake>"', "password=<fake>を使う",
+        '{"password": "<fake one>", "client_secret":"<fake>", "user": "me"}', r'{\"password\": \"<fake>\", \"x\": 1}',
+        'config["api_key"] = "<fake>"', "Authorization: Basic <ZmFrZQ==>", '{"Authorization": "Basic <ZmFrZQ==>"}',
+        r"password='<fa'\''ke'> next",
+    ):
+        shown = redact(re.sub("[<>]", "", secret))
+        assert shown == re.sub("<.*?>", "[REDACTED]", secret), shown
+    # rclone keeps an OAuth token as JSON in one value; no part of it may slip through
+    assert "fake" not in redact('token = {"access_token":"fake","refresh_token": "fake"}')
+    for plain in (
+        "The token expires in an hour, so reset your password.", "トークン（token）と password は別のもの。",
+        "token = get_token()", "token := client.Token(ctx)", 'token = os.environ["TOKEN"]', "password: string;",
+        "def f(token: str, password: str | None):", "if token == other:", "const f = token => token.trim()",
+        "max_tokens: 500", "tokenizer = load(x)",
+    ):
+        assert redact(plain) == plain, redact(plain)
     os.environ["TZ"] = "Asia/Tokyo"
     time.tzset()
     tmp = Path(tempfile.mkdtemp())

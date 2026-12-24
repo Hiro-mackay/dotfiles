@@ -291,15 +291,23 @@ def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str, work: 
     with (state_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state_file = state_dir / "state.json"
-        state = json.loads(state_file.read_text()) if state_file.is_file() else {}
         problems: list[str] = []
+        try:
+            state = json.loads(state_file.read_text()) if state_file.is_file() else {}
+        except (OSError, ValueError) as e:
+            # Reading every transcript again adds nothing twice: capture skips recorded ids.
+            state = {}
+            problems.append(f"state.json was unreadable, so every transcript was read again ({type(e).__name__}: {e})")
         try:
             capture(claude, vault, state, host, problems)
             if not work:
                 mirror(claude, vault, host)
         except Exception as e:  # noqa: BLE001 — a hook must not break the session
             problems.append(f"{type(e).__name__}: {e}")
-        state_file.write_text(json.dumps(state))
+        # Replaced whole, so a hook killed while writing leaves the previous state.
+        new_state = state_dir / "state.json.new"
+        new_state.write_text(json.dumps(state))
+        os.replace(new_state, state_file)
         log_problems(state_dir, problems)
         if mode == "start" and errors.is_file() and errors.stat().st_size:
             report = errors.read_text()
@@ -528,6 +536,31 @@ def self_test() -> None:
     assert "no entrypoint" in run("start", claude, vault, state, "h", False)
     assert run("start", claude, vault, state, "h", False) == ""
     assert run("end", claude, tmp / "missing", state, "h", False) == ""
+
+    # a truncated state.json is reported, and reading everything again records nothing twice
+    whole = (state / "state.json").read_text()
+    (state / "state.json").write_text(whole[:-20])
+    assert "state.json was unreadable" in run("start", claude, vault, state, "h", False)
+    assert files[0].read_text().splitlines() == again
+    assert json.loads((state / "state.json").read_text()) == json.loads(whole)
+    # a state write that dies halfway leaves the previous state
+    write_text = Path.write_text
+
+    def dies(self, data, *args, **kw):
+        if not self.name.startswith("state.json"):
+            return write_text(self, data, *args, **kw)
+        write_text(self, data[:20])
+        raise OSError("disk full")
+
+    Path.write_text = dies
+    try:
+        run("end", claude, vault, state, "h", False)
+        raise AssertionError("the state write did not fail")
+    except OSError:
+        pass
+    finally:
+        Path.write_text = write_text
+    assert json.loads((state / "state.json").read_text()) == json.loads(whole)
 
     rclone = os.environ.get("VAULT_RCLONE") or shutil.which("rclone")
     if rclone:

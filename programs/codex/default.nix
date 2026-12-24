@@ -9,7 +9,7 @@
   ...
 }:
 let
-  guardrails = import ../agents/guardrails.nix;
+  guardrails = import ../agents/guardrails.nix { inherit config lib; };
   # ponytail's marketplace manifest names its plugin by git URL at `main`, so Codex clones
   # the latest upstream instead of using the pinned input. "./" is the marketplace root.
   ponytailMarketplace =

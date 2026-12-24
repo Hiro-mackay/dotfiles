@@ -44,6 +44,8 @@ jobs:
       - run: nix fmt -- --ci
       # dotup's terminal behavior (prompts, Ctrl-C, what nh is given), with fake tools.
       - run: python3 nix/dotup_test.py
+      # Files the agents may not read, on machines that keep their logins elsewhere too.
+      - run: sh programs/agents/guardrails_test.sh
 
   darwin:
     # The macOS configuration, without a Mac. check evaluates it; this asks the binary

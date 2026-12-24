@@ -12,7 +12,7 @@
 }:
 let
   skills = ../agents/skills;
-  guardrails = import ../agents/guardrails.nix;
+  guardrails = import ../agents/guardrails.nix { inherit config lib; };
   settings = builtins.fromJSON (builtins.readFile ./settings.json);
   claude = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
 

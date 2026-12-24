@@ -14,8 +14,9 @@ import time
 import unicodedata
 from glob import glob
 
-PROJECTS = os.path.expanduser("~/.claude/projects")
-JOBS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "jobs")
+CLAUDE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+PROJECTS = os.path.join(CLAUDE, "projects")
+JOBS = os.path.join(CLAUDE, "jobs")
 MAX_IDLE = 14 * 86400
 DIM = "142;142;142"
 # state -> rank, mark, group. The marks herdr-claude-sync puts on tabs; two columns each, so

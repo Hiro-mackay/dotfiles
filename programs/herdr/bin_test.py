@@ -75,6 +75,21 @@ esac""")
         self.assertEqual(self.stopped(focused="p3"), {"aaaa1111"})
 
 
+class SessionList(Scripts):
+    def test_reads_transcripts_from_claudes_config_directory(self):
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.dir / "config")
+        project = self.dir / "config/projects/-w-app"
+        project.mkdir(parents=True)
+        reply = {"type": "assistant", "message": {"content": [{"type": "text", "text": "All done."}]}}
+        (project / "s1.jsonl").write_text(json.dumps(reply, separators=(",", ":")) + "\n")
+        session = {"id": "aaaa1111", "sessionId": "s1", "pid": os.getpid(), "state": "done", "name": "work",
+                   "cwd": "/w/app", "startedAt": time.time() * 1000}
+        self.fake("claude", f"printf '%s' '{json.dumps([session])}'")
+        shown = subprocess.run([sys.executable, str(BIN / "herdr-claude-list")], env=self.env, check=True,
+                               stdout=subprocess.PIPE, text=True).stdout
+        self.assertIn("All done.", shown)
+
+
 class DiffView(Scripts):
     def test_shows_a_file_that_is_not_utf8(self):
         self.tools("git")

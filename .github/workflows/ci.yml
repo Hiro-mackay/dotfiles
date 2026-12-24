@@ -44,6 +44,8 @@ jobs:
       - run: nix fmt -- --ci
       # dotup's terminal behavior (prompts, Ctrl-C, what nh is given), with fake tools.
       - run: python3 nix/dotup_test.py
+      # The zsh git helpers that move, copy or destroy files, in scratch repositories.
+      - run: nix shell --inputs-from . nixpkgs#zsh -c bash programs/zsh/git_test.sh
 
   darwin:
     # The macOS configuration, without a Mac. check evaluates it; this asks the binary

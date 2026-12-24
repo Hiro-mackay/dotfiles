@@ -285,6 +285,13 @@ _gwt_default_branch() {
   fi
 }
 
+# Path of the worktree that has the branch checked out; nothing if there is none.
+_gwt_path_of() {
+  git worktree list --porcelain 2>/dev/null | awk -v ref="branch refs/heads/$1" '
+    /^worktree / { path = substr($0, 10) }
+    $0 == ref    { print path; exit }'
+}
+
 _gwt_open() {
   local full_branch="${1%/}"
   local start_point="${2%/}"
@@ -294,10 +301,17 @@ _gwt_open() {
   local suffix="${full_branch##*/}"
   local worktree_path="$(dirname "$main_path")/${base}_${suffix}"
 
-  if [[ -d "$worktree_path" ]]; then
+  local existing=$(_gwt_path_of "$full_branch")
+  if [[ -d "$existing" ]]; then
     echo "Worktree already exists. Moving there..."
-    cd "$worktree_path"
+    cd "$existing"
     return 0
+  fi
+  # Branches that end alike (feat/foo, fix/foo) get the same directory name.
+  if [[ -e "$worktree_path" ]]; then
+    local other=$(git -C "$worktree_path" branch --show-current 2>/dev/null)
+    echo "error: $worktree_path already exists${other:+, with '$other' checked out}" >&2
+    return 1
   fi
   git worktree prune 2>/dev/null
   echo "Creating worktree at $worktree_path ..."
@@ -394,30 +408,16 @@ gwr() {
 
   local main_path
   main_path=$(_gwt_main_path) || return 1
-  local base=$(basename "$main_path")
+  local abs_target=$(_gwt_path_of "$branch")
 
-  if [[ "$(realpath "$PWD")" == "$main_path" && -z "$1" ]]; then
+  if [[ "$abs_target" == "$main_path" ]]; then
     echo "Cannot remove the main worktree."
     return 1
   fi
-
-  local suffix="${branch##*/}"
-  local worktree_dir="${base}_${suffix}"
-  local target_path="$(dirname "$main_path")/${worktree_dir}"
-
-  local abs_target
-  if [[ -d "$target_path" ]]; then
-    abs_target=$(realpath "$target_path")
-  else
+  if [[ ! -d "$abs_target" ]]; then
     git worktree prune 2>/dev/null
     echo "Worktree for '$branch' is already clean."
     return 0
-  fi
-
-  # The fallbacks below rm -rf; only ever on a worktree of this repository.
-  if ! git -C "$main_path" worktree list --porcelain | grep -Fqx "worktree $abs_target"; then
-    echo "error: $abs_target is not a worktree of $main_path" >&2
-    return 1
   fi
 
   if [[ "$(realpath "$PWD")/" == "$abs_target/"* ]]; then

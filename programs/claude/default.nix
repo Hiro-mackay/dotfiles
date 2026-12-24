@@ -93,7 +93,20 @@ in
             "Invoked only when the user asked for a pull request in this session." \
           --replace-fail \
             "**Readiness.** Open every PR ready, never as a draft. A built-in PR tool can default to draft, so set \`draft: false\` on every creation call through it. With Origin, pass \`--status open\`. With \`gh\`, omit \`--draft\`. If a PR still opens as a draft, mark it ready through the PR tool, or run \`origin pr ready <number>\` or \`gh pr ready <number>\` according to the resolved forge." \
-            "**Readiness.** Open every PR as a draft (\`gh pr create --draft\`). Only the user marks a PR ready: hand them the \`gh pr ready <number>\` command to paste."
+            "**Readiness.** Open every PR as a draft (\`gh pr create --draft\`). Only the user marks a PR ready: hand them the \`gh pr ready <number>\` command to paste." \
+          --replace-fail \
+            "create, edit, retarget, and mark ready through it, never through a forge CLI." \
+            "create, edit, and retarget through it, never through a forge CLI." \
+          --replace-fail \
+            "create a child with \`origin pr create --status open --base <parent-branch>\` or \`gh pr create --base <parent-branch>\`" \
+            "create a child as a draft with \`origin pr create --base <parent-branch>\` or \`gh pr create --draft --base <parent-branch>\`"
+        substituteInPlace $out/skills/poteto-mode/playbooks/multi-phase-plan.md \
+          --replace-fail \
+            "Open the PR ready, never draft, per **Opening a PR**." \
+            "Open the PR as a draft, per **Opening a PR**." \
+          --replace-fail \
+            "\`origin pr create --status open --base <base-branch>\` or \`gh pr create --base <base-branch>\`" \
+            "\`origin pr create --base <base-branch>\` or \`gh pr create --draft --base <base-branch>\`"
         substituteInPlace $out/skills/babysit/SKILL.md \
           --replace-fail \
             "- \`gh pr ready\` only when all checks are green and no unresolved review comments remain." \

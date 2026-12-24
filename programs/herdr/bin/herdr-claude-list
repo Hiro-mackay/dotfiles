@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Print the rows of herdr-claude-pick: "<session id>\\t<text>", with "-" for the id of the
+group headings and the gaps between groups.
+
+One process reads every session: starting jq, stat and grep for each took seconds with
+hundreds of sessions.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+from glob import glob
+
+PROJECTS = os.path.expanduser("~/.claude/projects")
+JOBS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "jobs")
+MAX_IDLE = 14 * 86400
+DIM = "142;142;142"
+# state -> rank, mark, group. The marks herdr-claude-sync puts on tabs; two columns each, so
+# names line up.
+GROUPS = {
+    "blocked": (1, "⚡", "Needs input"),
+    "working": (2, "🚀", "Working"),
+    "failed": (3, "💥", "Completed"),
+    "sleeping": (4, f"\033[38;2;{DIM}m∙\033[0m ", "Sleeping"),
+}
+COMPLETED = (3, "  ", "Completed")
+
+
+def color(rgb, text):
+    return f"\033[38;2;{rgb}m{text}\033[0m"
+
+
+def width(text):
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in text)
+
+
+def alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def job_state(session):
+    try:
+        with open(os.path.join(JOBS, session, "state.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class Transcripts:
+    """The transcript Claude Code keeps per session"""
+
+    def __init__(self):
+        self.by_id = None
+
+    def find(self, sid, cwd):
+        path = os.path.join(PROJECTS, re.sub(r"[/.]", "-", cwd), f"{sid}.jsonl")
+        if os.path.isfile(path):
+            return path
+        if self.by_id is None:
+            self.by_id = {}
+            for p in sorted(glob(os.path.join(PROJECTS, "*", "*.jsonl"))):
+                self.by_id.setdefault(os.path.basename(p)[:-len(".jsonl")], p)
+        return self.by_id.get(sid)
+
+
+def lines_from_end(path, block=1 << 16):
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        rest = b""
+        while pos:
+            size = min(block, pos)
+            pos -= size
+            f.seek(pos)
+            rest, *lines = (f.read(size) + rest).split(b"\n")
+            yield from reversed(lines)
+        yield rest
+
+
+def last_reply(path):
+    """The first line of Claude's last reply, looking through its last 50 messages"""
+    seen = 0
+    for line in lines_from_end(path):
+        if b'"type":"assistant"' not in line:
+            continue
+        seen += 1
+        if seen > 50:
+            break
+        try:
+            content = json.loads(line)["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        text = next((b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text"), "")
+        if text:
+            return text.split("\n", 1)[0]
+    return ""
+
+
+def summary(state, job, path):
+    # A blocked session says what it waits on (needs, in its job state); that first.
+    if state == "blocked" and job.get("needs"):
+        return job["needs"].split("\n", 1)[0]
+    try:
+        reply = last_reply(path) if path else ""
+    except OSError:
+        return ""
+    return re.sub(r"^result: *", "", reply) if reply.strip() else ""
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    agents = subprocess.run(["claude", "agents", "--json", "--all"], stdout=subprocess.PIPE)
+    if agents.returncode:
+        sys.exit(agents.returncode)
+    transcripts = Transcripts()
+    cutoff = time.time() - MAX_IDLE
+    rows = []
+    for s in json.loads(agents.stdout):
+        if not s.get("id"):
+            continue
+        state = s.get("state") if alive(s.get("pid")) else "sleeping"
+        rank, mark, group = GROUPS.get(state, COMPLETED)
+        cwd = s.get("cwd") or ""
+        job = job_state(s["id"])
+        # After /clear a job goes on in a new session, recorded as resumeSessionId; while
+        # the job sleeps, claude agents reports its first session instead.
+        path = transcripts.find(job.get("resumeSessionId") or s.get("sessionId") or "", cwd)
+        # Within a group, the last exchange first: when the transcript was last written, or
+        # when the session started if it has none yet.
+        try:
+            at = os.path.getmtime(path) if path else s["startedAt"] / 1000
+        except OSError:
+            path, at = None, s["startedAt"] / 1000
+        if rank < 3 or at >= cutoff:
+            rows.append((rank, -at, s["id"], s.get("name") or s["id"], cwd, mark, group, state, job, path))
+    rows.sort(key=lambda r: r[:3])
+
+    last = None
+    for _, _, session, name, cwd, mark, group, state, job, path in rows:
+        if group != last:
+            if last:
+                print("-\t ")
+            print(f"-\t {color(DIM, group)}")
+            last = group
+        repo = cwd.split("/.claude/worktrees/", 1)[0].rsplit("/", 1)[-1]
+        pad = " " * max(1, 32 - width(name))
+        print(f"{session}\t {mark} {name}{pad}{color('189;189;189', f'{repo:<16}')}  "
+              f"{color(DIM, summary(state, job, path))}")
+
+
+if __name__ == "__main__":
+    main()

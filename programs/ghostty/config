@@ -31,8 +31,8 @@ keybind = super+digit_9=text:\x1b9
 # herdr turns Shift+Enter into Claude's newline (programs/herdr/bin/herdr-shift-enter).
 
 # ⌘T belongs to herdr, so a Ghostty tab of its own takes ⌘⇧T, Ghostty's undo by
-# default. Only the first surface runs herdr (local/host/ghostty-work.conf in
-# kingston-sandbox), so this tab is a shell on the Mac.
+# default. Only the first surface runs herdr (set in a machine's own config), so this
+# tab is a shell on the Mac.
 keybind = super+shift+t=new_tab
 
 # Look: a near-neutral, faintly cool gray ramp carries the hierarchy by lightness;

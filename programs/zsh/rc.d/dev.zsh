@@ -5,7 +5,6 @@ alias pyrun="uv run"
 alias pyadd="uv add"
 alias pyinit="uv init"
 alias pyin="uv sync"
-alias pyshell="uv shell"
 alias pyrm="rm -rf .venv"
 alias pyfreeze="uv pip freeze > requirements.txt"
 

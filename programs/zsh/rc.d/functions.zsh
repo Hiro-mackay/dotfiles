@@ -15,9 +15,10 @@ killport() {
     echo "Usage: killport <port>"
     return 1
   fi
-  local pids=$(lsof -t -i:"$1")
-  if [[ -z "$pids" ]]; then
-    echo "No process found on port $1"
+  # Listeners only: without the state, lsof also lists the clients connected to the port.
+  local -a pids=($(lsof -t -iTCP:"$1" -sTCP:LISTEN))
+  if (( ! $#pids )); then
+    echo "No process listening on port $1"
     return 1
   fi
   kill $pids && echo "Killed processes on port $1: $pids"
@@ -87,37 +88,34 @@ USAGE
   local response_headers=""
   local response_body=""
 
-  if $show_headers && $show_body; then
+  if $show_body; then
     response_body=$(curl -sL -D "$tmpfile" "$url")
   elif $show_headers; then
     curl -sL -D "$tmpfile" "$url" > /dev/null
-  elif $show_body; then
-    response_body=$(curl -sL "$url")
   else
     curl "$url" -o /dev/null -w '%{scheme}/%{http_version} %{response_code}\ntime_total: %{time_total}\nsize_header: %{size_header}\nsize_download: %{size_download}\n' -s
     rm -f "$tmpfile"
     return
   fi
+  response_headers=$(<"$tmpfile")
+  rm -f "$tmpfile"
 
+  # print -r for what the server sent: zsh's echo expands \n and the like in it.
   if $show_headers; then
-    response_headers=$(<"$tmpfile")
-    rm -f "$tmpfile"
-    echo "$response_headers"
-  else
-    rm -f "$tmpfile"
+    print -r -- "$response_headers"
   fi
 
   if $show_body; then
-    if echo "$response_headers" | grep -q "application/json"; then
-      echo "$response_body" | jq .
-    elif echo "$response_headers" | grep -q "text/html"; then
-      echo "$response_body" | htmlq --remove-nodes script,style,svg,link -p
+    if print -r -- "$response_headers" | grep -q "application/json"; then
+      print -r -- "$response_body" | jq .
+    elif print -r -- "$response_headers" | grep -q "text/html"; then
+      print -r -- "$response_body" | htmlq --remove-nodes script,style,svg,link -p
       echo "\n\n ---"
       echo "Ignore <script>, <style>, <svg>, <link>"
-    elif echo "$response_headers" | grep -q "text/.*"; then
-      echo "$response_body"
+    elif print -r -- "$response_headers" | grep -q "text/.*"; then
+      print -r -- "$response_body"
     else
-      echo "File Size: $(echo "$response_body" | wc -c) bytes"
+      echo "File Size: $(print -r -- "$response_body" | wc -c) bytes"
     fi
   fi
 }

@@ -103,7 +103,7 @@ git. Once per device:
    bucket, then a crypt remote named `vault-depth` on top of it. Use the same crypt
    passwords on every device.
 2. On the work Mac, instead: `mkdir -p ~/.config/vault && touch ~/.config/vault/work`.
-   Its conversations stay there, and the daily agents do not run there.
+   Its conversations and memory stay there, and the daily agents do not run there.
 
 Each device writes only files named after its host; set `VAULT_HOST` if two hosts
 share a name. Problems show at the next session start.

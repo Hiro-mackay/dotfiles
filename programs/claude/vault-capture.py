@@ -21,8 +21,9 @@ Nothing happens when the vault is missing. Problems are kept in the state
 directory and reported by the next SessionStart; the hook always exits 0.
 Claude Code sessions started by the daily agents carry VAULT_CAPTURE_CHILD,
 and their hooks do nothing. A device with $XDG_CONFIG_HOME/vault/work is the
-work Mac: nothing leaves it through object storage, and the daily agents do
-not run there yet.
+work Mac: its conversations and memory stay on it (its memory is not mirrored,
+because the vault's git branch would carry it away), and the daily agents do not
+run there yet.
 
   vault-capture end|start|self-test
 """
@@ -65,19 +66,32 @@ SECRETS = [
         r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}",
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)",
         r"(?i)(?<=bearer )[A-Za-z0-9._~+/=-]{16,}",
+        r"(?i)(?:(?<=authorization: basic )|(?<=authorization[\"']: [\"']basic )|(?<=authorization[\"']:[\"']basic ))[A-Za-z0-9+/=_-]+",
         r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)",
-        r"(?i)(?<=password=)\S+|(?<=password2=)\S+|(?<=passwd=)\S+|(?<=secret=)\S+|(?<=token=)\S+|(?<=api_key=)\S+",
-        r"(?i)(?<=password = )\S+|(?<=password2 = )\S+|(?<=access_key_id = )\S+|(?<=secret_access_key = )\S+",
         r"^[`\"']?[a-z]{4} [a-z]{4} [a-z]{4} [a-z]{4}[`\"']?\s*$",
     )
 ]
+# A secret's name up to its value: AWS_SECRET_ACCESS_KEY=, "client_secret": , token = .
+NAMED = (r"(?:password\d*|passwd|secret|token|(?:api|access|secret)[_-]?key(?:[_-]?id)?)"
+         r"\\*[\"']?\]?[ \t]*(?::=|:(?![:=])|=(?![=>]+\s))[ \t]*")
+# Not a secret: a type or an empty value, a variable from the environment, a call, a subscript.
+CODE = (r"(?:(?:str|string|number|boolean|bool|int|none|null|undefined|true|false|await|new)|"
+        r"(?:\\*\"\\*\"|'')(?!\\*[\"'])|\$\{\{[^{}\n]*\}\}|process\.env\.\w+|[a-z_]\w*<[^<>\n]*>|[a-z_][\w.]*(?:\([^()\n]*\)|\[[^\[\]\n]*\]))"
+        r"(?:[\s;,.)}\]\"'`\\]|$)")
+ASSIGNED = re.compile(
+    rf"(?i)(?P<keep>{NAMED}(?P<quote>\\*[\"'])?)(?(quote)"
+    # up to the closing quote, and past it when the shell word goes on ('a'\''b')
+    rf"(?:(?!(?P=quote))(?:\\.|[^\\\n]))+(?:(?P=quote)(?:(?!{NAMED})[^\s,;)}}\]])+)?|"
+    # up to a space, Japanese text or the next secret's name
+    rf"(?!{CODE})(?:(?!{NAMED})[^\s\u3000-\u9fff\uff00-\uffef])+)"
+)
 DENIED = ("has been denied", "doesn't want to proceed", "The user doesn't want")
 
 
 def redact(text: str) -> str:
     for r in SECRETS:
         text = r.sub("[REDACTED]", text)
-    return text
+    return ASSIGNED.sub(r"\g<keep>[REDACTED]", text)
 
 
 def shorten(text: str) -> str:
@@ -281,7 +295,7 @@ def sync(mode: str, vault: Path, host: str, rclone: str | None, remote: str, pro
             problems.append(f"rclone {args[0]} failed: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
 
 
-def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str) -> str:
+def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str, work: bool) -> str:
     """Capture and mirror; on start, return the problems to report."""
     if not vault.is_dir():
         return ""
@@ -290,14 +304,23 @@ def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str) -> str
     with (state_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state_file = state_dir / "state.json"
-        state = json.loads(state_file.read_text()) if state_file.is_file() else {}
         problems: list[str] = []
         try:
+            state = json.loads(state_file.read_text()) if state_file.is_file() else {}
+        except (OSError, ValueError) as e:
+            # Reading every transcript again adds nothing twice: capture skips recorded ids.
+            state = {}
+            problems.append(f"state.json was unreadable, so every transcript was read again ({type(e).__name__}: {e})")
+        try:
             capture(claude, vault, state, host, problems)
-            mirror(claude, vault, host)
+            if not work:
+                mirror(claude, vault, host)
         except Exception as e:  # noqa: BLE001 — a hook must not break the session
             problems.append(f"{type(e).__name__}: {e}")
-        state_file.write_text(json.dumps(state))
+        # Replaced whole, so a hook killed while writing leaves the previous state.
+        new_state = state_dir / "state.json.new"
+        new_state.write_text(json.dumps(state))
+        os.replace(new_state, state_file)
         log_problems(state_dir, problems)
         if mode == "start" and errors.is_file() and errors.stat().st_size:
             report = errors.read_text()
@@ -451,6 +474,26 @@ def self_test() -> None:
     assert redact(conf) == ("[r]\npassword = [REDACTED]\npassword2 = [REDACTED]\naccess_key_id = [REDACTED]\n"
                             "secret_access_key = [REDACTED]\nendpoint = https://e\n")
     assert redact("password=a1 password2=b2") == "password=[REDACTED] password2=[REDACTED]"
+    for secret in (
+        "AWS_SECRET_ACCESS_KEY=<fake>", "SECRET_KEY=<fake>", "aws_session_token = <fake>", "password: <fake>",
+        "CLIENT_SECRET: <fake>", "token = <fake>", 'token = "<fake>"', "password=<fake>を使う",
+        '{"password": "<fake one>", "client_secret":"<fake>", "user": "me"}', r'{\"password\": \"<fake>\", \"x\": 1}',
+        'config["api_key"] = "<fake>"', "Authorization: Basic <ZmFrZQ==>", '{"Authorization": "Basic <ZmFrZQ==>"}',
+        r"password='<fa'\''ke'> next", 'password = <"""fake""">', r'"password = <\"\"\"fake\"\"\"">', "password: <'''fake'''>",
+    ):
+        shown = redact(re.sub("[<>]", "", secret))
+        assert shown == re.sub("<.*?>", "[REDACTED]", secret), shown
+    # rclone keeps an OAuth token as JSON in one value; no part of it may slip through
+    assert "fake" not in redact('token = {"access_token":"fake","refresh_token": "fake"}')
+    for plain in (
+        "The token expires in an hour, so reset your password.", "トークン（token）と password は別のもの。",
+        "token = get_token()", "token := client.Token(ctx)", 'token = os.environ["TOKEN"]', "password: string;",
+        "def f(token: str, password: str | None):", "if token == other:", "const f = token => token.trim()",
+        "max_tokens: 500", "tokenizer = load(x)", "let t = Token::new();", "const token = await getToken();",
+        "token: number;", "token: Option<String>,", "secret: process.env.SECRET,", "password: ${{ secrets.PASSWORD }}",
+        'token = ""', r'{\"password\": \"\", \"x\": 1}', '{"password": "", "user": "me"}',
+    ):
+        assert redact(plain) == plain, redact(plain)
     os.environ["TZ"] = "Asia/Tokyo"
     time.tzset()
     tmp = Path(tempfile.mkdtemp())
@@ -493,7 +536,7 @@ def self_test() -> None:
     (proj / "s2.jsonl").write_text(json.dumps({"entrypoint": "sdk-cli", "type": "user", "timestamp": "2026-10-08T01:00:00Z",
                                                "message": {"content": "auto"}}) + "\n")
 
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     out = vault / ".depth" / "conversations" / "2026" / "10"
     files = list(out.glob("*_h.jsonl"))
     assert len(files) == 1, files
@@ -509,12 +552,12 @@ def self_test() -> None:
     with (proj / "s1.jsonl").open("a") as f:  # the partial line completes later
         f.write('"x"}\n' + line(13, **user("again", origin={"kind": "human"})) + "\n")
     (proj / "memory" / "old.md").unlink()
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     again = files[0].read_text().splitlines()
     assert len(again) == len(got) + 1 and json.loads(again[-1])["text"] == "again"
 
     (proj / "s4.jsonl").write_text("\n".join(rows[:2]) + "\n")  # a resumed session copies s1's lines
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     assert files[0].read_text().splitlines() == again
 
     mem = vault / ".depth" / "memory" / "h"
@@ -523,9 +566,34 @@ def self_test() -> None:
     assert "[REDACTED]" in (mem / "agents" / "observer" / "MEMORY.md").read_text()
 
     (proj / "s3.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "x"}}) + "\n")
-    assert "no entrypoint" in run("start", claude, vault, state, "h")
-    assert run("start", claude, vault, state, "h") == ""
-    assert run("end", claude, tmp / "missing", state, "h") == ""
+    assert "no entrypoint" in run("start", claude, vault, state, "h", False)
+    assert run("start", claude, vault, state, "h", False) == ""
+    assert run("end", claude, tmp / "missing", state, "h", False) == ""
+
+    # a truncated state.json is reported, and reading everything again records nothing twice
+    whole = (state / "state.json").read_text()
+    (state / "state.json").write_text(whole[:-20])
+    assert "state.json was unreadable" in run("start", claude, vault, state, "h", False)
+    assert files[0].read_text().splitlines() == again
+    assert json.loads((state / "state.json").read_text()) == json.loads(whole)
+    # a state write that dies halfway leaves the previous state
+    write_text = Path.write_text
+
+    def dies(self, data, *args, **kw):
+        if not self.name.startswith("state.json"):
+            return write_text(self, data, *args, **kw)
+        write_text(self, data[:20])
+        raise OSError("disk full")
+
+    Path.write_text = dies
+    try:
+        run("end", claude, vault, state, "h", False)
+        raise AssertionError("the state write did not fail")
+    except OSError:
+        pass
+    finally:
+        Path.write_text = write_text
+    assert json.loads((state / "state.json").read_text()) == json.loads(whole)
 
     rclone = os.environ.get("VAULT_RCLONE") or shutil.which("rclone")
     if rclone:
@@ -612,6 +680,27 @@ def self_test() -> None:
     subprocess.run(me + ["end"], input="{}", text=True, env=env | {"VAULT_CAPTURE_CHILD": "1"}, check=True)
     time.sleep(1.5)
     assert files[0].read_text() == before and not marker.exists()
+
+    # the work device: conversations are still recorded, but memory is not mirrored
+    # before or after the git sync, what was mirrored stays, and no agent runs
+    (tmp / "config" / "vault").mkdir(parents=True)
+    (tmp / "config" / "vault" / "work").touch()
+    mirrored = {f: f.read_text() for f in mem.rglob("*") if f.is_file()}
+    (proj / "memory" / "MEMORY.md").write_text("work only\n")
+    (proj / "memory" / "new.md").write_text("work only\n")
+    (claude / "agent-memory" / "observer" / "MEMORY.md").unlink()
+    asked = calls.read_text()
+    subprocess.run(me + ["start"], input="{}", text=True, env=env | {"VAULT_CLAUDE": str(fake)}, check=True,
+                   stdout=subprocess.DEVNULL)
+    for _ in range(50):
+        if marker.exists():
+            break
+        time.sleep(0.1)
+    assert marker.read_text() == "ok"
+    with (tmp / "vault-capture" / "after.lock").open("w") as lock:  # held until the detached run ends
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    assert {f: f.read_text() for f in mem.rglob("*") if f.is_file()} == mirrored
+    assert '"text": "child"' in files[0].read_text() and calls.read_text() == asked
     shutil.rmtree(tmp)
     print("vault-capture: self-test passed")
 
@@ -631,14 +720,14 @@ def main() -> None:
     vault = Path(os.environ.get("VAULT_DIR") or home / "Repository/github.com/Hiro-mackay/vault")
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "vault-capture"
     host = os.environ.get("VAULT_HOST") or socket.gethostname().split(".")[0].lower()
+    work = (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "vault" / "work").is_file()
     if mode.startswith("after-"):
-        work = (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "vault" / "work").is_file()
         after(mode.removeprefix("after-"), claude, vault, state, host,
               os.environ.get("VAULT_RCLONE") or shutil.which("rclone"), os.environ.get("VAULT_REMOTE", "vault-depth:"),
               os.environ.get("VAULT_CLAUDE") or shutil.which("claude"), work,
               int(os.environ.get("VAULT_DAILY_EVERY") or 1))
         return
-    report = run(mode, claude, vault, state, host)
+    report = run(mode, claude, vault, state, host, work)
     if vault.is_dir():
         detach(mode, state)
     if report:
@@ -651,4 +740,6 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as e:  # noqa: BLE001
+        if sys.argv[1:] == ["self-test"]:  # CI reads its exit status
+            raise
         print(f"vault-capture: {e}", file=sys.stderr)

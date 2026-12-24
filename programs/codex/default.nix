@@ -10,6 +10,14 @@
 }:
 let
   guardrails = import ../agents/guardrails.nix { inherit config lib; };
+  # Printing the GitHub token is forbidden here only: Claude Code may do it.
+  forbidden = guardrails.commands ++ [
+    [
+      "gh"
+      "auth"
+      "token"
+    ]
+  ];
   # ponytail's marketplace manifest names its plugin by git URL at `main`, so Codex clones
   # the latest upstream instead of using the pinned input. "./" is the marketplace root.
   ponytailMarketplace =
@@ -39,7 +47,7 @@ in
     # instead of Codex fetching them from git.
     rules.guardrails = lib.concatMapStrings (
       cmd: "prefix_rule(pattern = ${builtins.toJSON cmd}, decision = \"forbidden\")\n"
-    ) guardrails.commands;
+    ) forbidden;
     settings = lib.recursiveUpdate (builtins.fromTOML (builtins.readFile ./config.toml)) {
       # The workspace sandbox, plus no reads of the guarded files. A machine whose boundary
       # is elsewhere (a container where Codex's own sandbox cannot start) sets another.

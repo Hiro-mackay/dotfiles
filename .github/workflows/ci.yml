@@ -133,6 +133,8 @@ jobs:
           # Both agents get the guardrails from programs/agents/guardrails.nix.
           jq -e '.permissions.deny | index("Bash(sudo:*)") and index("Read(~/.ssh/**)")' "$HOME/.claude/settings.json"
           codex execpolicy check --rules "$HOME/.codex/rules/guardrails.rules" sudo true | jq -e '.decision == "forbidden"'
+          # Codex alone may not print the GitHub token.
+          codex execpolicy check --rules "$HOME/.codex/rules/guardrails.rules" gh auth token | jq -e '.decision == "forbidden"'
           # herdr's keys run the packaged scripts, not the checkout.
           grep -q '"/nix/store/[^"]*-herdr-scripts/bin/herdr-claude-pick"' "$HOME/.config/herdr/config.toml"
           ! grep -q '@bin@' "$HOME/.config/herdr/config.toml"

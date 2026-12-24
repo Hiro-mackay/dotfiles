@@ -431,16 +431,16 @@ gwi() {
   fi
 }
 
-# Commits of a worktree without a branch (a rebase, say) that nothing else keeps.
-_gwt_unkept_commits() { git -C "$1" log --oneline HEAD --not --branches --tags --remotes }
-
 # What removing a worktree destroys: uncommitted and ignored files, commits on no branch,
 # and what exists only in its submodules, whose repositories git keeps inside the
 # worktree's own git directory (also after `git submodule deinit`, hence the search there).
 _gwt_losses() {
   local target="$1" repo commits
   git -C "$target" status --short --ignored || return 1
-  commits=$(_gwt_unkept_commits "$target") || return 1
+  if ! git -C "$target" symbolic-ref -q HEAD >/dev/null; then # a rebase or a bisect
+    commits=$(git -C "$target" log --oneline HEAD --glob='refs/rewritten/*' \
+      --not --branches --tags --remotes --) || return 1
+  fi
   [[ -z "$commits" ]] || printf 'on no branch:\n%s\n' "$commits"
   git -C "$target" submodule --quiet foreach --recursive '
     changes=$(git status --short --ignored) || exit 1
@@ -449,7 +449,7 @@ _gwt_losses() {
   local git_dir=$(git -C "$target" rev-parse --absolute-git-dir)
   for repo in "$git_dir"/modules/**/objects(N/:h); do
     [[ -f "$repo/HEAD" ]] || continue # git-lfs keeps an objects directory of its own
-    commits=$(git --git-dir="$repo" log --oneline HEAD --branches --not --remotes &&
+    commits=$(git --git-dir="$repo" log --oneline HEAD --branches --tags --not --remotes -- &&
       git --git-dir="$repo" stash list) || return 1
     [[ -z "$commits" ]] || printf 'on no remote, in %s:\n%s\n' "${repo#$git_dir/modules/}" "$commits"
   done
@@ -488,10 +488,11 @@ gwr() {
   fi
 
   # git deletes a worktree inside this one too, even a locked one with uncommitted files.
-  local nested=$(git worktree list --porcelain | awk -v dir="worktree $target/" '
-    index($0, dir) == 1 { print "  " substr($0, 10) }')
-  if [[ -n "$nested" ]]; then
-    printf 'error: other worktrees are inside %s. Remove them first:\n%s\n' "$target" "$nested" >&2
+  local -a nested=(${(M)${(f)"$(git worktree list --porcelain)"}:#"worktree $target/"*})
+  nested=(${^nested#worktree }(N/))
+  if (( $#nested )); then
+    printf 'error: other worktrees are inside %s. Remove them first:\n' "$target" >&2
+    print -rl -- $nested >&2
     return 1
   fi
 
@@ -524,8 +525,8 @@ gwr() {
   elif [[ -n "$undeletable" ]]; then
     echo "error: no permission to delete $undeletable (e.g. made by Docker). To remove it with sudo: gwr -f $branch" >&2
     return 1
-  elif [[ -n "$(_gwt_unkept_commits "$target")" ]]; then
-    echo "error: '$branch' has commits on no branch (an unfinished rebase, say)." >&2
+  elif ! git -C "$target" symbolic-ref -q HEAD >/dev/null; then
+    echo "error: '$branch' is in the middle of a rebase or a bisect." >&2
     echo "To see what would be lost and remove it anyway: gwr -f $branch" >&2
     return 1
   elif ! git -C "$main_path" worktree remove "$target"; then

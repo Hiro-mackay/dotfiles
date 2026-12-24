@@ -126,7 +126,7 @@ check "gws finds a worktree in a rebase" "$up/rebasing [0]" "$(end "$(run '' 'gw
 run y 'gwr rebasing' >/dev/null
 check "gwr keeps a worktree in a rebase" ../rebasing "$(left rebasing)"
 echo done >../rebasing/a; g -C ../rebasing add a; g -C ../rebasing commit -qm resolved
-has "gwr keeps rebased commits that are on no branch" 'commits on no branch' "$(run y 'gwr rebasing')"
+has "gwr keeps rebased commits that are on no branch" 'in the middle of a rebase' "$(run y 'gwr rebasing')"
 has "gwr -f lists them" 'resolved' "$(run n 'gwr -f rebasing')"
 cd ../rebasing
 has "gwr without a name asks for one in a rebase" 'no branch is checked out here' "$(run y gwr)"
@@ -135,7 +135,21 @@ worktree bisecting; g -C ../bisecting bisect start -q HEAD onto~1 >/dev/null 2>&
 g -C ../bisecting checkout -q --detach
 check "gws finds a worktree in a bisect" "$up/bisecting [0]" "$(end "$(run '' 'gws bisecting')")"
 
+# A file named HEAD, and a branch without a commit.
+worktree named; echo x >../named/HEAD; g -C ../named add HEAD; g -C ../named commit -qm HEAD
+g -C ../named checkout -q --detach; g -C ../named commit -q --allow-empty -m loose
+echo refs/heads/named >"$(g -C ../named rev-parse --absolute-git-dir)/BISECT_START"
+run y 'gwr named' >/dev/null
+check "gwr keeps loose commits beside a file named HEAD" ../named "$(left named)"
+has "gwr -f lists them there" loose "$(run n 'gwr -f named')"
+g worktree add -q --detach ../unborn; g -C ../unborn switch -q --orphan unborn
+run y 'gwr -f unborn' >/dev/null
+check "gwr -f removes a branch without a commit" '' "$(left unborn)"
+
 # A worktree inside another one.
+worktree around; g worktree add -q -b gone ../around/inner; mv ../around/inner ../moved
+run y 'gwr around' >/dev/null
+check "gwr minds no worktree that is gone" '' "$(left around)"
 worktree outer; echo inner/ >>.git/info/exclude
 g worktree add -q -b inner ../outer/inner; echo work >../outer/inner/new
 for f in '' '-f '; do
@@ -148,6 +162,8 @@ g init -q ../lib && g -C ../lib commit -q --allow-empty -m lib
 g submodule --quiet add "$up/lib" lib && g commit -qm lib
 worktree subs; g -C ../subs submodule --quiet update --init
 g -C ../subs/lib commit -q --allow-empty -m 'only here'
+g -C ../subs/lib checkout -q --detach; g -C ../subs/lib commit -q --allow-empty -m 'only a tag'
+g -C ../subs/lib tag t; g -C ../subs/lib checkout -q --detach HEAD~1
 g -C ../subs commit -qam bump
 echo stashed >../subs/lib/s; g -C ../subs/lib add s; g -C ../subs/lib stash -q
 out=$(run y 'gwr subs')
@@ -158,6 +174,7 @@ mkdir -p "$(g -C ../subs/lib rev-parse --absolute-git-dir)/lfs/objects"
 out=$(run n 'gwr -f subs')
 has "gwr -f lists a submodule's changes" "in lib:"$'\n'"?? new" "$out"
 has "gwr -f lists its unpushed commit" 'only here' "$out"
+has "gwr -f lists a commit only a tag keeps" 'only a tag' "$out"
 has "gwr -f lists its stash" 'stash@{0}' "$out"
 g -C ../subs submodule --quiet deinit -f lib && rmdir ../subs/lib
 has "gwr -f lists the commit after a deinit too" 'only here' "$(run n 'gwr -f subs')"

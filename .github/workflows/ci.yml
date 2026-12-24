@@ -44,6 +44,8 @@ jobs:
       # The agents' deny lists: machines that keep the logins elsewhere, and the phone's copy.
       - run: sh programs/agents/guardrails_test.sh
       - run: nix fmt -- --ci
+      # The zsh git helpers that move, copy or destroy files, in scratch repositories.
+      - run: nix shell --inputs-from . nixpkgs#zsh -c bash programs/zsh/git_test.sh
       # dotup's terminal behavior (prompts, Ctrl-C, what nh is given), with fake tools.
       - run: python3 nix/dotup_test.py
       # herdr's scripts, with a fake herdr and claude.

@@ -138,17 +138,22 @@ alias gca="git restore ."
 
 gcd() {
   echo "Will discard ALL uncommitted changes and untracked files:"
-  git status -s
+  git status -s --untracked-files=no
   echo ""
   echo "Untracked files to be removed:"
-  git clean -nd .
+  git clean -nd :/
   echo ""
   read "reply?Proceed? [y/N] "
-  [[ "$reply" =~ ^[Yy]$ ]] && git restore . && git clean -df .
+  # Clean first: the reset can bring back an older .gitignore, and with it untracked
+  # files the list above did not show.
+  [[ "$reply" =~ ^[Yy]$ ]] && git clean -df :/ && git reset --hard HEAD
 }
 
 greset() {
-  echo "Will hard reset to HEAD:"
+  echo "Will hard reset to HEAD, losing staged changes:"
+  git diff --stat --staged
+  echo ""
+  echo "and unstaged changes:"
   git diff --stat
   echo ""
   read "reply?Proceed? [y/N] "
@@ -285,6 +290,30 @@ _gwt_default_branch() {
   fi
 }
 
+# Path of the worktree that has the branch checked out; nothing if there is none.
+_gwt_path_of() {
+  local found dir git_dir name
+  found=$(git worktree list --porcelain 2>/dev/null | awk -v ref="branch refs/heads/$1" '
+    /^worktree / { path = substr($0, 10) }
+    $0 == ref    { print path; exit }')
+  if [[ -n "$found" ]]; then
+    print -r -- "$found"
+    return
+  fi
+  # During a rebase or a bisect the worktree has no branch; git notes there which it was.
+  git worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / { path = substr($0, 10) }
+    /^detached$/ { print path }' | while IFS= read -r dir; do
+    git_dir=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    for name in "$git_dir"/{rebase-merge/head-name,rebase-apply/head-name,BISECT_START}(N); do
+      if [[ "${$(<"$name")#refs/heads/}" == "$1" ]]; then
+        print -r -- "$dir"
+        return
+      fi
+    done
+  done
+}
+
 _gwt_open() {
   local full_branch="${1%/}"
   local start_point="${2%/}"
@@ -294,10 +323,17 @@ _gwt_open() {
   local suffix="${full_branch##*/}"
   local worktree_path="$(dirname "$main_path")/${base}_${suffix}"
 
-  if [[ -d "$worktree_path" ]]; then
+  local existing=$(_gwt_path_of "$full_branch")
+  if [[ -d "$existing" ]]; then
     echo "Worktree already exists. Moving there..."
-    cd "$worktree_path"
+    cd "$existing"
     return 0
+  fi
+  # Branches that end alike (feat/foo, fix/foo) get the same directory name.
+  if [[ -e "$worktree_path" ]]; then
+    local other=$(git -C "$worktree_path" branch --show-current 2>/dev/null)
+    echo "error: $worktree_path already exists${other:+, with '$other' checked out}" >&2
+    return 1
   fi
   git worktree prune 2>/dev/null
   echo "Creating worktree at $worktree_path ..."
@@ -321,11 +357,17 @@ _gwt_open() {
 
   cd "$worktree_path"
 
-  local env_files
-  env_files=$(cd "$main_path" && find . -name '.env*' ! -name '*.sample' ! -name '*.example' -type f 2>/dev/null)
-  if [[ -n "$env_files" ]]; then
-    echo "$env_files" | rsync -a --files-from=- "$main_path/" "./" 2>/dev/null
-    echo "Copied .env files from main worktree"
+  local -a env_files tracked
+  env_files=(${(f)"$(cd "$main_path" && find . -name '.env*' ! -name '*.sample' ! -name '*.example' -type f 2>/dev/null)"})
+  # A tracked file is already here, in the branch's own version.
+  tracked=(./${(0)^"$(git ls-files -z)"})
+  env_files=(${env_files:|tracked})
+  if (( $#env_files )); then
+    if print -rl -- $env_files | rsync -a --files-from=- "$main_path/" "./"; then
+      echo "Copied .env files from main worktree"
+    else
+      echo "error: could not copy the .env files from $main_path" >&2
+    fi
   fi
 
   printf '%s\nMoved to: %s\nBranch: %s\n%s\n' \
@@ -389,65 +431,115 @@ gwi() {
   fi
 }
 
+# What removing a worktree destroys: uncommitted and ignored files, commits on no branch,
+# and what exists only in its submodules, whose repositories git keeps inside the
+# worktree's own git directory (also after `git submodule deinit`, hence the search there).
+_gwt_losses() {
+  local target="$1" repo commits
+  git -C "$target" status --short --ignored || return 1
+  if ! git -C "$target" symbolic-ref -q HEAD >/dev/null; then # a rebase or a bisect
+    commits=$(git -C "$target" log --oneline HEAD --glob='refs/rewritten/*' \
+      --not --branches --tags --remotes --) || return 1
+  fi
+  [[ -z "$commits" ]] || printf 'on no branch:\n%s\n' "$commits"
+  git -C "$target" submodule --quiet foreach --recursive '
+    changes=$(git status --short --ignored) || exit 1
+    [ -z "$changes" ] || printf "in %s:\n%s\n" "$displaypath" "$changes"' || return 1
+
+  local git_dir=$(git -C "$target" rev-parse --absolute-git-dir) autostash
+  for autostash in "$git_dir"/rebase-{merge,apply}/autostash(N); do
+    echo "stashed by the rebase:"
+    git -C "$target" stash show --name-status "$(<"$autostash")" || return 1
+  done
+  for repo in "$git_dir"/modules/**/objects(N/:h); do
+    [[ -f "$repo/HEAD" ]] || continue # git-lfs keeps an objects directory of its own
+    commits=$(git --git-dir="$repo" log --oneline HEAD --branches --tags --not --remotes -- &&
+      git --git-dir="$repo" stash list) || return 1
+    [[ -z "$commits" ]] || printf 'on no remote, in %s:\n%s\n' "${repo#$git_dir/modules/}" "$commits"
+  done
+}
+
+# gwr [-f] [branch] — remove a worktree. When git refuses, gwr stops; gwr -f shows
+# what would be lost, asks, and removes it anyway.
 gwr() {
+  local force
+  [[ "$1" == "-f" ]] && { force=1; shift; }
   local branch="${1:-$(git branch --show-current)}"
 
   local main_path
   main_path=$(_gwt_main_path) || return 1
-  local base=$(basename "$main_path")
+  if [[ -z "$branch" ]]; then
+    echo "error: no branch is checked out here (a rebase, say). Usage: gwr [-f] <branch>" >&2
+    return 1
+  fi
+  local target=$(_gwt_path_of "$branch")
 
-  if [[ "$(realpath "$PWD")" == "$main_path" && -z "$1" ]]; then
+  if [[ "$target" == "$main_path" ]]; then
     echo "Cannot remove the main worktree."
     return 1
   fi
-
-  local suffix="${branch##*/}"
-  local worktree_dir="${base}_${suffix}"
-  local target_path="$(dirname "$main_path")/${worktree_dir}"
-
-  local abs_target
-  if [[ -d "$target_path" ]]; then
-    abs_target=$(realpath "$target_path")
-  else
+  local locked=$(git worktree list --porcelain | awk -v entry="worktree $target" '
+    /^worktree /      { here = ($0 == entry) }
+    here && /^locked/ { print }')
+  if [[ -n "$locked" ]]; then
+    echo "error: '$branch' is $locked. To remove it, first run: git worktree unlock ${(q)target}" >&2
+    return 1
+  fi
+  if [[ ! -d "$target" ]]; then
     git worktree prune 2>/dev/null
     echo "Worktree for '$branch' is already clean."
     return 0
   fi
 
-  # The fallbacks below rm -rf; only ever on a worktree of this repository.
-  if ! git -C "$main_path" worktree list --porcelain | grep -Fqx "worktree $abs_target"; then
-    echo "error: $abs_target is not a worktree of $main_path" >&2
+  # git deletes a worktree inside this one too, even a locked one with uncommitted files.
+  local -a nested=(${(M)${(f)"$(git worktree list --porcelain)"}:#"worktree $target/"*})
+  nested=(${^nested#worktree }(N/))
+  if (( $#nested )); then
+    printf 'error: other worktrees are inside %s. Remove them first:\n' "$target" >&2
+    print -rl -- $nested >&2
     return 1
   fi
 
-  if [[ "$(realpath "$PWD")/" == "$abs_target/"* ]]; then
-    cd "$main_path"
-  fi
+  # Look for directories git may not delete first: it would stop at one with half the
+  # files gone and the worktree already off its list.
+  local dir undeletable
+  for dir in "$target" "$target"/**/*(ND/); do
+    [[ -w "$dir" ]] || { undeletable="$dir"; break; }
+  done
 
-  # Check for uncommitted changes before removal
-  local changes
-  if ! changes=$(git -C "$abs_target" status --porcelain); then
-    echo "error: cannot check '$branch' for uncommitted changes; not removing it" >&2
-    return 1
-  fi
-  if [[ -n "$changes" ]]; then
-    echo "error: '$branch' has uncommitted changes" >&2
-    git -C "$abs_target" status --short >&2
-    return 1
-  fi
-
-  echo "Removing worktree: $branch"
-  if ! git worktree remove "$abs_target" 2>/dev/null; then
-    echo "git worktree remove failed, forcing cleanup..."
-    if ! rm -rf "$abs_target" 2>/dev/null; then
+  if [[ -n "$force" ]]; then
+    local losses reply
+    if ! losses=$(_gwt_losses "$target"); then
+      echo "error: cannot tell what removing '$branch' would lose; not removing it" >&2
+      return 1
+    fi
+    echo "Will remove $target and lose:"
+    print -r -- "${losses:-(no uncommitted, ignored or unpushed work)}"
+    echo ""
+    read "reply?Proceed? [y/N] "
+    [[ "$reply" =~ ^[Yy]$ ]] || return 1
+    if [[ -n "$undeletable" ]]; then
       echo "Directory contains files owned by another user (e.g. Docker). Using sudo..."
-      if ! sudo rm -rf "$abs_target"; then
-        echo "error: failed to remove $abs_target" >&2
+      if ! sudo rm -rf "$target"; then
+        echo "error: failed to remove $target" >&2
         return 1
       fi
     fi
-    git worktree prune 2>/dev/null
+    git -C "$main_path" worktree remove --force "$target" || return 1
+  elif [[ -n "$undeletable" ]]; then
+    echo "error: no permission to delete $undeletable (e.g. made by Docker). To remove it with sudo: gwr -f $branch" >&2
+    return 1
+  elif ! git -C "$target" symbolic-ref -q HEAD >/dev/null; then
+    echo "error: '$branch' is in the middle of a rebase or a bisect." >&2
+    echo "To see what would be lost and remove it anyway: gwr -f $branch" >&2
+    return 1
+  elif ! git -C "$main_path" worktree remove "$target"; then
+    git -C "$target" status --short >&2
+    echo "To see what would be lost and remove it anyway: gwr -f $branch" >&2
+    return 1
   fi
+
+  [[ -d "$PWD" ]] || cd "$main_path"
   echo "Removed: $branch"
   echo "Current directory: $PWD"
 }

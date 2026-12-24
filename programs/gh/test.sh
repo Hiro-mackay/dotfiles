@@ -78,6 +78,7 @@ check "dropped owner's conditions removed" 0 "$(grep -c 'acme-labs/' "$HOME/.git
 check "hand-written condition kept" 1 "$(grep -c 'gitdir:~/other/' "$HOME/.gitconfig.accounts")"
 printf 'other-me\nacme ssoorg\n\n\n' | "$setup" >/dev/null 2>&1
 check "an organization refusing the lookup, spelled as a member" 1 "$(grep -c 'https://github.com/SsoOrg/' "$HOME/.gitconfig.accounts")"
+check "organizations separated by commas, as listed" 1 "$(printf 'other-me\nAcme, acme-labs\n\n\n' | "$setup" 2>&1 | grep -c 'Done: other-me for Acme acme-labs other-me')"
 check "a misspelled owner is refused" 1 "$(printf 'other-me\nnosuchorg\n\n\n' | "$setup" 2>&1 | grep -c 'no GitHub user or organization named nosuchorg')"
 printf 'other-me\nacme\n\n\n' | "$setup" >/dev/null 2>&1
 check "base login refused as an owner" 1 "$(printf 'other-me\nHiro-mackay\n\n\n' | "$setup" 2>&1 | grep -c "base account's own")"

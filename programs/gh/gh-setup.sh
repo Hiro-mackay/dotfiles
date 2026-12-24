@@ -85,7 +85,7 @@ orgs=$(printf '%s' "$known" | sed 's/ *$//; s/ /, /g')
 echo "  member of: ${orgs:-none}" >&2
 earlier=''
 for o in $(prev github.owners); do [ "$(lower "$o")" = "$(lower "$acct")" ] || earlier="$earlier $o"; done
-answer=$(ask "Organizations" "${earlier# }")
+answer=$(ask "Organizations" "${earlier# }" | tr ',' ' ')
 # Defaults: the earlier answers, else its GitHub profile name and noreply address.
 IFS='	' read -r profile_name noreply <<EOF
 $(gh api user --jq '[.name // .login, "\(.id)+\(.login)@users.noreply.github.com"] | @tsv')

@@ -57,7 +57,7 @@ sed "s|$helper|$T/bin/git-credential-gh-account|" "$real_config" >"$T/home/.conf
 # XDG_CONFIG_HOME too: git and gh read their settings there (CI runners set it).
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" GH_FAKE="$T" PATH="$T/bin:$PATH" \
     GIT_TERMINAL_PROMPT=0 GIT_SSL_NO_VERIFY=1
-unset GH_TOKEN GITHUB_TOKEN GH_HOST GH_CONFIG_DIR
+unset GH_TOKEN GITHUB_TOKEN GH_HOST GH_REPO GH_CONFIG_DIR
 : >"$T/accts"
 
 echo Hiro-mackay >"$T/next"
@@ -78,6 +78,7 @@ check "dropped owner's conditions removed" 0 "$(grep -c 'acme-labs/' "$HOME/.git
 check "hand-written condition kept" 1 "$(grep -c 'gitdir:~/other/' "$HOME/.gitconfig.accounts")"
 printf 'other-me\nacme ssoorg\n\n\n' | "$setup" >/dev/null 2>&1
 check "an organization refusing the lookup, spelled as a member" 1 "$(grep -c 'https://github.com/SsoOrg/' "$HOME/.gitconfig.accounts")"
+check "organizations separated by commas, as listed" 1 "$(printf 'other-me\nAcme, acme-labs\n\n\n' | "$setup" 2>&1 | grep -c 'Done: other-me for Acme acme-labs other-me')"
 check "a misspelled owner is refused" 1 "$(printf 'other-me\nnosuchorg\n\n\n' | "$setup" 2>&1 | grep -c 'no GitHub user or organization named nosuchorg')"
 printf 'other-me\nacme\n\n\n' | "$setup" >/dev/null 2>&1
 check "base login refused as an owner" 1 "$(printf 'other-me\nHiro-mackay\n\n\n' | "$setup" 2>&1 | grep -c "base account's own")"
@@ -136,6 +137,33 @@ check "gh -R other outside" "as other-me" "$(cd "$T" && ghw pr list -R github.co
 check "gh repo clone other outside" "as other-me" "$(cd "$T" && ghw repo clone --upstream-remote-name up ACME/x)"
 check "gh --body URL ignored" "as Hiro-mackay" "$(cd "$T/r/own" && ghw pr create --body https://github.com/acme/x/issues/1)"
 check "gh --template ignored" "as Hiro-mackay" "$(cd "$T" && ghw repo create --template acme/t me/n)"
+for url in https://github.com/acme/x.git git@github.com:acme/x.git ssh://git@github.com/acme/x.git; do
+    check "gh repo clone $url" "as other-me" "$(cd "$T" && ghw repo clone "$url")"
+    check "gh -R $url" "as other-me" "$(cd "$T" && ghw pr list -R "$url")"
+done
+# The value of a flag of `gh repo` is not the repository; without one it is the current.
+flag_value() { check "gh repo $*" "as other-me" "$(cd "$T/r/other" && ghw repo "$@")"; }
+flag_value view --json nameWithOwner -q '.nameWithOwner | split("/")[0]'
+flag_value view --json owner,name --jq '.owner.login + "/" + .name'
+flag_value view --branch feature/x
+flag_value view -bfeature/x
+flag_value edit --description 'CI/CD helpers'
+flag_value edit -d CI/CD
+flag_value edit --homepage https://docs.example.com/app
+flag_value edit --homepage https://github.com/me/o
+check "gh repo view --web other" "as other-me" "$(cd "$T/r/own" && ghw repo view --web acme/x)"
+check "gh pr merge -m -R other" "as other-me" "$(cd "$T/r/own" && ghw pr merge 1 -m -R acme/x)"
+check "gh pr merge -m URL" "as other-me" "$(cd "$T/r/own" && ghw pr merge -m https://github.com/acme/x/pull/1)"
+check "GH_REPO over the current repository" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw pr list)"
+check "GH_REPO in a gh repo command with -R" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw repo read-file docs/a.md)"
+check "GH_REPO ignored by gh repo view" "as Hiro-mackay" "$(cd "$T/r/own" && GH_REPO=acme/x ghw repo view)"
+check "GH_REPO in gh api" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw api repos/{owner}/{repo})"
+check "GH_REPO in an alias" "as other-me" "$(cd "$T/r/own" && GH_REPO=acme/x ghw co 5)"
+check "GH_REPO ignored by gh gist" "as Hiro-mackay" "$(cd "$T/r/own" && GH_REPO=acme/x ghw gist create a.txt)"
+check "GH_REPO ignored by gh ssh-key" "as other-me" "$(cd "$T/r/other" && GH_REPO=me/o ghw ssh-key add k.pub)"
+check "GH_REPO ignored by gh auth token" token-Hiro-mackay "$(cd "$T/r/own" && GH_REPO=acme/x ghw auth token)"
+check "-R over GH_REPO" "as Hiro-mackay" "$(cd "$T/r/other" && GH_REPO=acme/x ghw pr list -R me/o)"
+check "another host untouched" "as " "$(cd "$T/r/other" && ghw pr list -R ghe.example.com/acme/x)"
 check "gh with GITHUB_TOKEN untouched" "as " "$(cd "$T/r/other" && GITHUB_TOKEN=x ghw pr list)"
 check "gh auth token follows the repository" token-other-me "$(cd "$T/r/other" && ghw auth token)"
 check "gh auth token elsewhere" token-Hiro-mackay "$(cd "$T/r/own" && ghw auth token)"

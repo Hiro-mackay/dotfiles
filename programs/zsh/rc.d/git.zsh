@@ -138,13 +138,15 @@ alias gca="git restore ."
 
 gcd() {
   echo "Will discard ALL uncommitted changes and untracked files:"
-  git status -s
+  git status -s --untracked-files=no
   echo ""
   echo "Untracked files to be removed:"
-  git clean -nd .
+  git clean -nd :/
   echo ""
   read "reply?Proceed? [y/N] "
-  [[ "$reply" =~ ^[Yy]$ ]] && git restore . && git clean -df .
+  # Clean first: the reset can bring back an older .gitignore, and with it untracked
+  # files the list above did not show.
+  [[ "$reply" =~ ^[Yy]$ ]] && git clean -df :/ && git reset --hard HEAD
 }
 
 greset() {

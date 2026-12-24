@@ -165,4 +165,16 @@ check "greset asks first" 'AD gone' "$(g status -s gone)"
 run y greset >/dev/null
 check "greset resets" '' "$(g status -s)"
 
+# gcd discards everything it lists, in the whole repository, and nothing else.
+new
+echo staged >a; echo staged >new; g add .; echo edit >sub/b; echo untracked >top; echo untracked >sub/in
+echo kept >secret; echo secret >.gitignore; g add .gitignore
+cd sub
+out=$(run n gcd)
+for f in 'M  ../a' 'A  ../new' ' M b' 'remove ../top' 'remove in'; do has "gcd lists '$f'" "$f" "$out"; done
+check "gcd asks first" 'untracked' "$(cat in)"
+run y gcd >/dev/null
+cd ..
+check "gcd keeps a file that was ignored, as it did not list it" '?? secret' "$(g status -s)"
+
 [ "$fails" = 0 ] || { echo "$fails failed" && exit 1; }

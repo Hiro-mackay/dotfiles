@@ -153,4 +153,16 @@ has "gwa says the copy failed" 'could not copy the .env files' "$out"
 rm .env 'my app/.env'
 check "gwa says nothing without files to copy" '' "$(run '' 'gwa feat/none main' | grep '\.env' || true)"
 
+# greset lists everything it destroys.
+new
+echo staged >a; echo staged >new; echo staged >gone; g add .; rm gone; echo one >a; echo edit >sub/b
+out=$(run n greset)
+has "greset lists a staged edit, undone since in the file" ' a ' "$out"
+has "greset lists a staged new file" ' new ' "$out"
+has "greset lists a staged new file, deleted since" ' gone ' "$out"
+has "greset lists an unstaged edit" ' sub/b ' "$out"
+check "greset asks first" 'AD gone' "$(g status -s gone)"
+run y greset >/dev/null
+check "greset resets" '' "$(g status -s)"
+
 [ "$fails" = 0 ] || { echo "$fails failed" && exit 1; }

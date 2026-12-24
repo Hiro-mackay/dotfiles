@@ -148,7 +148,10 @@ gcd() {
 }
 
 greset() {
-  echo "Will hard reset to HEAD:"
+  echo "Will hard reset to HEAD, losing staged changes:"
+  git diff --stat --staged
+  echo ""
+  echo "and unstaged changes:"
   git diff --stat
   echo ""
   read "reply?Proceed? [y/N] "

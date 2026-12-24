@@ -21,8 +21,9 @@ Nothing happens when the vault is missing. Problems are kept in the state
 directory and reported by the next SessionStart; the hook always exits 0.
 Claude Code sessions started by the daily agents carry VAULT_CAPTURE_CHILD,
 and their hooks do nothing. A device with $XDG_CONFIG_HOME/vault/work is the
-work Mac: nothing leaves it through object storage, and the daily agents do
-not run there yet.
+work Mac: its conversations and memory stay on it (its memory is not mirrored,
+because the vault's git branch would carry it away), and the daily agents do not
+run there yet.
 
   vault-capture end|start|self-test
 """
@@ -281,7 +282,7 @@ def sync(mode: str, vault: Path, host: str, rclone: str | None, remote: str, pro
             problems.append(f"rclone {args[0]} failed: {(r.stderr.strip().splitlines() or ['?'])[-1]}")
 
 
-def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str) -> str:
+def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str, work: bool) -> str:
     """Capture and mirror; on start, return the problems to report."""
     if not vault.is_dir():
         return ""
@@ -294,7 +295,8 @@ def run(mode: str, claude: Path, vault: Path, state_dir: Path, host: str) -> str
         problems: list[str] = []
         try:
             capture(claude, vault, state, host, problems)
-            mirror(claude, vault, host)
+            if not work:
+                mirror(claude, vault, host)
         except Exception as e:  # noqa: BLE001 — a hook must not break the session
             problems.append(f"{type(e).__name__}: {e}")
         state_file.write_text(json.dumps(state))
@@ -493,7 +495,7 @@ def self_test() -> None:
     (proj / "s2.jsonl").write_text(json.dumps({"entrypoint": "sdk-cli", "type": "user", "timestamp": "2026-10-08T01:00:00Z",
                                                "message": {"content": "auto"}}) + "\n")
 
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     out = vault / ".depth" / "conversations" / "2026" / "10"
     files = list(out.glob("*_h.jsonl"))
     assert len(files) == 1, files
@@ -509,12 +511,12 @@ def self_test() -> None:
     with (proj / "s1.jsonl").open("a") as f:  # the partial line completes later
         f.write('"x"}\n' + line(13, **user("again", origin={"kind": "human"})) + "\n")
     (proj / "memory" / "old.md").unlink()
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     again = files[0].read_text().splitlines()
     assert len(again) == len(got) + 1 and json.loads(again[-1])["text"] == "again"
 
     (proj / "s4.jsonl").write_text("\n".join(rows[:2]) + "\n")  # a resumed session copies s1's lines
-    run("end", claude, vault, state, "h")
+    run("end", claude, vault, state, "h", False)
     assert files[0].read_text().splitlines() == again
 
     mem = vault / ".depth" / "memory" / "h"
@@ -523,9 +525,9 @@ def self_test() -> None:
     assert "[REDACTED]" in (mem / "agents" / "observer" / "MEMORY.md").read_text()
 
     (proj / "s3.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "x"}}) + "\n")
-    assert "no entrypoint" in run("start", claude, vault, state, "h")
-    assert run("start", claude, vault, state, "h") == ""
-    assert run("end", claude, tmp / "missing", state, "h") == ""
+    assert "no entrypoint" in run("start", claude, vault, state, "h", False)
+    assert run("start", claude, vault, state, "h", False) == ""
+    assert run("end", claude, tmp / "missing", state, "h", False) == ""
 
     rclone = os.environ.get("VAULT_RCLONE") or shutil.which("rclone")
     if rclone:
@@ -612,6 +614,27 @@ def self_test() -> None:
     subprocess.run(me + ["end"], input="{}", text=True, env=env | {"VAULT_CAPTURE_CHILD": "1"}, check=True)
     time.sleep(1.5)
     assert files[0].read_text() == before and not marker.exists()
+
+    # the work device: conversations are still recorded, but memory is not mirrored
+    # before or after the git sync, what was mirrored stays, and no agent runs
+    (tmp / "config" / "vault").mkdir(parents=True)
+    (tmp / "config" / "vault" / "work").touch()
+    mirrored = {f: f.read_text() for f in mem.rglob("*") if f.is_file()}
+    (proj / "memory" / "MEMORY.md").write_text("work only\n")
+    (proj / "memory" / "new.md").write_text("work only\n")
+    (claude / "agent-memory" / "observer" / "MEMORY.md").unlink()
+    asked = calls.read_text()
+    subprocess.run(me + ["start"], input="{}", text=True, env=env | {"VAULT_CLAUDE": str(fake)}, check=True,
+                   stdout=subprocess.DEVNULL)
+    for _ in range(50):
+        if marker.exists():
+            break
+        time.sleep(0.1)
+    assert marker.read_text() == "ok"
+    with (tmp / "vault-capture" / "after.lock").open("w") as lock:  # held until the detached run ends
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    assert {f: f.read_text() for f in mem.rglob("*") if f.is_file()} == mirrored
+    assert '"text": "child"' in files[0].read_text() and calls.read_text() == asked
     shutil.rmtree(tmp)
     print("vault-capture: self-test passed")
 
@@ -631,14 +654,14 @@ def main() -> None:
     vault = Path(os.environ.get("VAULT_DIR") or home / "Repository/github.com/Hiro-mackay/vault")
     state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "vault-capture"
     host = os.environ.get("VAULT_HOST") or socket.gethostname().split(".")[0].lower()
+    work = (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "vault" / "work").is_file()
     if mode.startswith("after-"):
-        work = (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "vault" / "work").is_file()
         after(mode.removeprefix("after-"), claude, vault, state, host,
               os.environ.get("VAULT_RCLONE") or shutil.which("rclone"), os.environ.get("VAULT_REMOTE", "vault-depth:"),
               os.environ.get("VAULT_CLAUDE") or shutil.which("claude"), work,
               int(os.environ.get("VAULT_DAILY_EVERY") or 1))
         return
-    report = run(mode, claude, vault, state, host)
+    report = run(mode, claude, vault, state, host, work)
     if vault.is_dir():
         detach(mode, state)
     if report:

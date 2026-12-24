@@ -17,7 +17,8 @@ REQUEST_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduse
 
 
 def git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    # A diff holds the files' bytes, which need not be UTF-8 (Shift-JIS, say).
+    r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
     return r.stdout if r.returncode == 0 else ""
 
 
@@ -52,7 +53,8 @@ def branch_base(target):
     cmd = ["git", "log", "--first-parent", "--decorate=short", "--decorate-refs=refs/heads",
            "--decorate-refs=refs/remotes", "--decorate-refs-exclude=refs/remotes/*/HEAD", "--format=%H %D",
            "--end-of-options", target]
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as p:
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                          errors="replace") as p:
         for line in p.stdout:
             commit, _, refs_ = line.partition(" ")
             # target's own remote copy (pushed earlier) is not where it started.

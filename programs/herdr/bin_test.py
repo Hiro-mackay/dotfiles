@@ -1,14 +1,19 @@
 """Behavior of the scripts in programs/herdr/bin, with fake herdr and claude commands. Needs
-python3, bash and jq; changes nothing outside a temporary directory.
+python3, bash, jq and git; changes nothing outside a temporary directory.
 
   python3 programs/herdr/bin_test.py
 """
 
 import json
 import os
+import pty
+import select
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -21,7 +26,8 @@ class Scripts(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.bin = self.dir / "bin"
         self.bin.mkdir()
-        self.env = {"HOME": str(self.dir), "TMPDIR": str(self.dir), "PATH": str(self.bin), "LC_ALL": "C.UTF-8"}
+        self.env = {"HOME": str(self.dir), "TMPDIR": str(self.dir), "PATH": str(self.bin), "LC_ALL": "C.UTF-8",
+                    "PYTHONDONTWRITEBYTECODE": "1"}
 
     def tools(self, *names):
         for name in names:
@@ -67,6 +73,39 @@ esac""")
 
     def test_stops_it_once_another_tab_is_in_view(self):
         self.assertEqual(self.stopped(focused="p3"), {"aaaa1111"})
+
+
+class DiffView(Scripts):
+    def test_shows_a_file_that_is_not_utf8(self):
+        self.tools("git")
+        repo, dump = self.dir / "repo", self.dir / "screen"
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        subprocess.run([*git, "switch", "-qc", "topic"], check=True)
+        (repo / "sjis.txt").write_bytes("price=100 日本語\n".encode("shift_jis"))
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "sjis"], check=True)
+
+        env = self.env | {"HERDR_DIFF_VIEW_DUMP": str(dump), "TERM": "xterm-256color", "LINES": "24", "COLUMNS": "100"}
+        pid, tty = pty.fork()
+        if not pid:
+            os.execve(sys.executable, [sys.executable, str(BIN / "herdr-diff-view"), "--cwd", str(repo),
+                                       "--base", "main", "--compare", "topic"], env)
+        printed, end = b"", time.monotonic() + 10
+        while not dump.exists() and time.monotonic() < end:
+            if select.select([tty], [], [], 0.1)[0]:
+                try:
+                    printed += os.read(tty, 65536)
+                except OSError:  # Linux: the viewer has ended.
+                    break
+        if dump.exists():
+            time.sleep(0.2)
+            os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(tty)
+        self.assertTrue(dump.exists(), printed.decode(errors="replace")[-300:])
+        self.assertRegex(dump.read_text(), "price=100 .*\ufffd")
 
 
 if __name__ == "__main__":

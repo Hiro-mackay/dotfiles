@@ -165,18 +165,6 @@ in
             ];
           }
         ];
-        # The agent never opens a PR for review; see pr-draft-guard.py.
-        PreToolUse = [
-          {
-            matcher = "Bash";
-            hooks = [
-              {
-                type = "command";
-                command = "${pkgs.python3}/bin/python3 -I ${./pr-draft-guard.py}";
-              }
-            ];
-          }
-        ];
       }
       // lib.optionalAttrs config.dotfiles.vault.enable {
         SessionEnd = hook "end";

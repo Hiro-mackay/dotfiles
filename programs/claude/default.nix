@@ -83,7 +83,7 @@ in
         substituteInPlace $out/skills/poteto-mode/SKILL.md \
           --replace-fail \
             "**Just do it.** Use any MCP tool. Reversible work and external actions (team chat, ticket updates, kicking off evals) proceed without asking." \
-            "**Ask before anything except a push leaves this machine.** Commit and push to a working branch without asking. Pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says; a session override below does not lift that. Reversible local work proceeds without asking." \
+            "**Ask before anything except a push leaves this machine.** Commit and push to a working branch without asking. Force pushes, pull requests, issues, tracker or chat messages and deploys wait for the user's request in this session, whatever a playbook or skill in this plugin says; a session override below does not lift that. Reversible local work proceeds without asking." \
           --replace-fail \
             "Broken skill mid-task → fix it in its own PR. Don't block. Don't silently work around it." \
             "Broken skill mid-task → report it to the user. Don't silently work around it."
@@ -107,6 +107,11 @@ in
           --replace-fail \
             "\`origin pr create --status open --base <base-branch>\` or \`gh pr create --base <base-branch>\`" \
             "\`origin pr create --base <base-branch>\` or \`gh pr create --draft --base <base-branch>\`"
+        # Its status line for a draft tells the agent to mark the PR ready.
+        substituteInPlace $out/skills/poteto-mode/scripts/watch-pr/render.ts \
+          --replace-fail \
+            "mark the PR ready for review before waiting for the merge queue" \
+            "report that the PR is a draft; only the user marks it ready"
         substituteInPlace $out/skills/babysit/SKILL.md \
           --replace-fail \
             "- \`gh pr ready\` only when all checks are green and no unresolved review comments remain." \

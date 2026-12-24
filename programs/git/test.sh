@@ -95,6 +95,8 @@ git checkout -q -B named main && elsewhere commit -q --allow-empty -m 'for Secre
 amend() { elsewhere commit -q --allow-empty -m 'for SecretCorp' && GIT_EDITOR=$1 git commit --amend --allow-empty; }
 try accepted "an amend that takes a string out of the message" amend 'sed -i.bak s/SecretCorp/them/'
 try refused "an amend that leaves it in" amend true
+try refused "an amend that leaves it in, with --no-verify" \
+    sh -c "git -c core.hooksPath=/dev/null commit -q --allow-empty -m 'for SecretCorp' && GIT_EDITOR=true git commit --amend --allow-empty --no-verify"
 reword() {
     elsewhere commit -q --allow-empty -m 'for SecretCorp'
     GIT_SEQUENCE_EDITOR='sed -i.bak s/^pick/reword/' GIT_EDITOR=$1 git rebase -q -i --keep-empty HEAD~1

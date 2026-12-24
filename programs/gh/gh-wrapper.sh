@@ -63,7 +63,7 @@ repo:*)
     done
     ;;
 auth:* | gist:* | ssh-key:* | gpg-key:* | org:* | search:* | status:* | project:* | codespace:* | cs:* | \
-    extension:* | extensions:* | ext:*) ;;
+    extension:* | extensions:* | ext:* | copilot:*) ;;
 *) target=${target:-${GH_REPO:-}} ;;
 esac
 

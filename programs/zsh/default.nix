@@ -10,7 +10,6 @@
 let
   inherit (pkgs.stdenv.hostPlatform) isDarwin;
   rcFiles = [
-    "_container"
     "aliases"
     "cheat"
     "dev"

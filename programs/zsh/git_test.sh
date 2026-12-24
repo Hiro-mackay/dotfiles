@@ -114,6 +114,35 @@ has "gwr -f uses sudo there" "sudo rm -rf $up/docker" "$out"
 check "gwr -f then removes it" "$up/repo [0]" "$(left docker)$(end "$out")"
 check "git no longer lists it" '' "$(g worktree list | grep docker || true)"
 
+has "gwr -f lists an ignored directory" '!! built/' "$out"
+
+# A rebase or a bisect in progress: the worktree has no branch, but it is still the branch's.
+g switch -q -c onto && echo theirs >a && g commit -qam theirs && g switch -q main
+worktree rebasing; echo mine >../rebasing/sub/b; g -C ../rebasing commit -qam first
+echo mine >../rebasing/a; g -C ../rebasing commit -qam second
+g -C ../rebasing rebase -q onto >/dev/null 2>&1 || true
+check "the rebase stopped" '' "$(g -C ../rebasing branch --show-current)"
+check "gws finds a worktree in a rebase" "$up/rebasing [0]" "$(end "$(run '' 'gws rebasing')")"
+run y 'gwr rebasing' >/dev/null
+check "gwr keeps a worktree in a rebase" ../rebasing "$(left rebasing)"
+echo done >../rebasing/a; g -C ../rebasing add a; g -C ../rebasing commit -qm resolved
+has "gwr keeps rebased commits that are on no branch" 'commits on no branch' "$(run y 'gwr rebasing')"
+has "gwr -f lists them" 'resolved' "$(run n 'gwr -f rebasing')"
+cd ../rebasing
+has "gwr without a name asks for one in a rebase" 'no branch is checked out here' "$(run y gwr)"
+cd ../repo
+worktree bisecting; g -C ../bisecting bisect start -q HEAD onto~1 >/dev/null 2>&1 || true
+g -C ../bisecting checkout -q --detach
+check "gws finds a worktree in a bisect" "$up/bisecting [0]" "$(end "$(run '' 'gws bisecting')")"
+
+# A worktree inside another one.
+worktree outer; echo inner/ >>.git/info/exclude
+g worktree add -q -b inner ../outer/inner; echo work >../outer/inner/new
+for f in '' '-f '; do
+    has "gwr ${f}names the worktree inside" "$up/outer/inner" "$(run y "gwr ${f}outer")"
+    check "gwr ${f}keeps the worktree inside" ../outer/inner/new "$(left outer/inner/new)"
+done
+
 # Submodules: their unpushed commits exist only inside the worktree.
 g init -q ../lib && g -C ../lib commit -q --allow-empty -m lib
 g submodule --quiet add "$up/lib" lib && g commit -qm lib
@@ -125,6 +154,7 @@ out=$(run y 'gwr subs')
 has "gwr shows why git refuses submodules" 'containing submodules cannot be' "$out"
 check "gwr keeps the submodule" ../subs/lib "$(left subs/lib)"
 echo new >../subs/lib/new
+mkdir -p "$(g -C ../subs/lib rev-parse --absolute-git-dir)/lfs/objects"
 out=$(run n 'gwr -f subs')
 has "gwr -f lists a submodule's changes" "in lib:"$'\n'"?? new" "$out"
 has "gwr -f lists its unpushed commit" 'only here' "$out"

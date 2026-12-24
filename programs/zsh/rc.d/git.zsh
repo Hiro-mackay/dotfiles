@@ -292,9 +292,26 @@ _gwt_default_branch() {
 
 # Path of the worktree that has the branch checked out; nothing if there is none.
 _gwt_path_of() {
-  git worktree list --porcelain 2>/dev/null | awk -v ref="branch refs/heads/$1" '
+  local found dir git_dir name
+  found=$(git worktree list --porcelain 2>/dev/null | awk -v ref="branch refs/heads/$1" '
     /^worktree / { path = substr($0, 10) }
-    $0 == ref    { print path; exit }'
+    $0 == ref    { print path; exit }')
+  if [[ -n "$found" ]]; then
+    print -r -- "$found"
+    return
+  fi
+  # During a rebase or a bisect the worktree has no branch; git notes there which it was.
+  git worktree list --porcelain 2>/dev/null | awk '
+    /^worktree / { path = substr($0, 10) }
+    /^detached$/ { print path }' | while IFS= read -r dir; do
+    git_dir=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    for name in "$git_dir"/{rebase-merge/head-name,rebase-apply/head-name,BISECT_START}(N); do
+      if [[ "${$(<"$name")#refs/heads/}" == "$1" ]]; then
+        print -r -- "$dir"
+        return
+      fi
+    done
+  done
 }
 
 _gwt_open() {
@@ -414,18 +431,24 @@ gwi() {
   fi
 }
 
-# What removing a worktree destroys: uncommitted files, and what exists only in its
-# submodules, whose repositories git keeps inside the worktree's own git directory
-# (also after `git submodule deinit`, hence the search there).
+# Commits of a worktree without a branch (a rebase, say) that nothing else keeps.
+_gwt_unkept_commits() { git -C "$1" log --oneline HEAD --not --branches --tags --remotes }
+
+# What removing a worktree destroys: uncommitted and ignored files, commits on no branch,
+# and what exists only in its submodules, whose repositories git keeps inside the
+# worktree's own git directory (also after `git submodule deinit`, hence the search there).
 _gwt_losses() {
   local target="$1" repo commits
-  git -C "$target" status --short || return 1
+  git -C "$target" status --short --ignored || return 1
+  commits=$(_gwt_unkept_commits "$target") || return 1
+  [[ -z "$commits" ]] || printf 'on no branch:\n%s\n' "$commits"
   git -C "$target" submodule --quiet foreach --recursive '
-    changes=$(git status --short) || exit 1
+    changes=$(git status --short --ignored) || exit 1
     [ -z "$changes" ] || printf "in %s:\n%s\n" "$displaypath" "$changes"' || return 1
 
   local git_dir=$(git -C "$target" rev-parse --absolute-git-dir)
   for repo in "$git_dir"/modules/**/objects(N/:h); do
+    [[ -f "$repo/HEAD" ]] || continue # git-lfs keeps an objects directory of its own
     commits=$(git --git-dir="$repo" log --oneline HEAD --branches --not --remotes &&
       git --git-dir="$repo" stash list) || return 1
     [[ -z "$commits" ]] || printf 'on no remote, in %s:\n%s\n' "${repo#$git_dir/modules/}" "$commits"
@@ -441,6 +464,10 @@ gwr() {
 
   local main_path
   main_path=$(_gwt_main_path) || return 1
+  if [[ -z "$branch" ]]; then
+    echo "error: no branch is checked out here (a rebase, say). Usage: gwr [-f] <branch>" >&2
+    return 1
+  fi
   local target=$(_gwt_path_of "$branch")
 
   if [[ "$target" == "$main_path" ]]; then
@@ -460,6 +487,14 @@ gwr() {
     return 0
   fi
 
+  # git deletes a worktree inside this one too, even a locked one with uncommitted files.
+  local nested=$(git worktree list --porcelain | awk -v dir="worktree $target/" '
+    index($0, dir) == 1 { print "  " substr($0, 10) }')
+  if [[ -n "$nested" ]]; then
+    printf 'error: other worktrees are inside %s. Remove them first:\n%s\n' "$target" "$nested" >&2
+    return 1
+  fi
+
   # Look for directories git may not delete first: it would stop at one with half the
   # files gone and the worktree already off its list.
   local dir undeletable
@@ -474,7 +509,7 @@ gwr() {
       return 1
     fi
     echo "Will remove $target and lose:"
-    print -r -- "${losses:-(nothing uncommitted or unpushed)}"
+    print -r -- "${losses:-(no uncommitted, ignored or unpushed work)}"
     echo ""
     read "reply?Proceed? [y/N] "
     [[ "$reply" =~ ^[Yy]$ ]] || return 1
@@ -488,6 +523,10 @@ gwr() {
     git -C "$main_path" worktree remove --force "$target" || return 1
   elif [[ -n "$undeletable" ]]; then
     echo "error: no permission to delete $undeletable (e.g. made by Docker). To remove it with sudo: gwr -f $branch" >&2
+    return 1
+  elif [[ -n "$(_gwt_unkept_commits "$target")" ]]; then
+    echo "error: '$branch' has commits on no branch (an unfinished rebase, say)." >&2
+    echo "To see what would be lost and remove it anyway: gwr -f $branch" >&2
     return 1
   elif ! git -C "$main_path" worktree remove "$target"; then
     git -C "$target" status --short >&2
